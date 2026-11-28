@@ -1114,6 +1114,21 @@ async function run() {
         }
     }
 
+    if (shouldRun('sidecar')) {
+        const configHome = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
+        const skillsDir = path.join(configHome, 'sidecar', 'skills');
+        const entries = await fs.readdir(path.join(rootDir, 'skills'), { withFileTypes: true });
+        for (const entry of entries) {
+            if (!entry.isDirectory() || !entry.name.startsWith('agenfk') || isRepoPrivateCommand(entry.name)) continue;
+            const source = path.join(rootDir, 'skills', entry.name, 'SKILL.md');
+            if (!existsSync(source)) continue;
+            const destination = path.join(skillsDir, entry.name);
+            await fs.mkdir(destination, { recursive: true });
+            await fs.copyFile(source, path.join(destination, 'SKILL.md'));
+        }
+        detail('Sidecar skills installed. Generate a card profile with agenfk integration sidecar-profile; review host hooks before authorizing them.');
+    }
+
     // 9. Symlink CLI to ~/.local/bin
     const cliSource = path.join(rootDir, 'packages', 'cli', 'bin', 'agenfk.js');
     const cliDestBase = path.join(localBinDir, 'agenfk');

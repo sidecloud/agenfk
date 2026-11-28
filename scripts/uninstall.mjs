@@ -315,6 +315,7 @@ async function run() {
             opencode: path.join(os.homedir(), '.config', 'opencode', 'skills'),
             cursor: path.join(os.homedir(), '.cursor', 'skills'),
             codex: path.join(os.homedir(), '.codex', 'skills'),
+            sidecar: path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'sidecar', 'skills'),
             gemini: path.join(os.homedir(), '.gemini', 'skills'),
         };
         const skillsDirs = onlyPlatform
