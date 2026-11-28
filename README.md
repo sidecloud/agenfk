@@ -88,6 +88,34 @@ This default flow is the main workflow, but AgEnFK is designed to adapt to how *
 
 **Bring your own cards.** You don't have to start every task from a chat prompt. Import cards from **JIRA** or **GitHub Issues** to pull work items directly into your AgEnFK board (see [GitHub Issues Sync](#github-issues-sync)), or create and organise cards manually on the **Kanban dashboard** using drag-and-drop — then let the agent pick them up when you're ready.
 
+## Sidecar integration (Sidecloud fork)
+
+Sidecar is registered as a native agent option. Install its skills using
+`agenfk integration install sidecar`; pause/resume/uninstall use the existing
+integration commands. A compatible Sidecar build with command hooks is required.
+
+Generate a separate card-scoped profile from Sidecar's own configuration:
+
+```sh
+agenfk integration sidecar-profile --item-id <card-id> --output /absolute/path/execution.toml
+# Optionally select the source with --profile <profile-path-or-name>.
+```
+
+The command invokes `sidecar profile dump`, preserves the resulting configuration,
+adds card context to `instructions.inline`, and reconciles AgEnFK-owned hooks.
+The profile is written privately and does not grant host permissions. Review it
+before explicitly starting `sidecar --allow-host-hooks -c <execution.toml>`.
+No sandbox-disable flag is added. Native hook responses are translated by the
+shipped `bin/agenfk-sidecar-hook.mjs`, reusing the existing enforcement, run and
+PR handlers. Edits require an explicit card, not an arbitrary active card.
+
+**Current development limitation:** the desktop launcher does not yet prepare
+this profile or collect host-hook consent. Initial card-prompt launches are
+explicitly rejected rather than silently dropping the prompt or substituting
+one-shot mode. `instructions.inline` provides context; it does not by itself
+prove that an interactive turn has started. This branch is not merge-ready.
+Airlock support is not claimed.
+
 ## Supported Platforms
 
 | Platform | Support Level | Enforcement | Notes |

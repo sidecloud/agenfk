@@ -1115,8 +1115,7 @@ async function run() {
     }
 
     if (shouldRun('sidecar')) {
-        const configHome = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
-        const skillsDir = path.join(configHome, 'sidecar', 'skills');
+        const skillsDir = path.join(os.homedir(), '.config', 'sidecar', 'skills');
         const entries = await fs.readdir(path.join(rootDir, 'skills'), { withFileTypes: true });
         for (const entry of entries) {
             if (!entry.isDirectory() || !entry.name.startsWith('agenfk') || isRepoPrivateCommand(entry.name)) continue;

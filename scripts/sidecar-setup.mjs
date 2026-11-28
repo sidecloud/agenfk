@@ -7,6 +7,10 @@ export async function setupSidecarProfile({ itemId, destination, profile, contex
     if (!destination) throw new Error('An explicit destination profile is required');
     const output = resolve(cwd, destination);
     if (profile && resolve(cwd, profile) === output) throw new Error('The generated profile must not overwrite its source');
+    const defaultProfile = join(process.env.XDG_CONFIG_HOME || join(process.env.HOME || '', '.config'), 'sidecar', 'profile.toml');
+    if (output === resolve(cwd, '.sidecar', 'profile.toml') || output === resolve(defaultProfile)) {
+        throw new Error('The generated profile must not overwrite a default profile');
+    }
     const dump = dumpSidecarProfile({ executable, profile, cwd });
     const text = configureSidecarProfile(dump, {
         node: process.execPath,
