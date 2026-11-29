@@ -109,12 +109,13 @@ No sandbox-disable flag is added. Native hook responses are translated by the
 shipped `bin/agenfk-sidecar-hook.mjs`, reusing the existing enforcement, run and
 PR handlers. Edits require an explicit card, not an arbitrary active card.
 
-**Current development limitation:** the desktop launcher does not yet prepare
-this profile or collect host-hook consent. Initial card-prompt launches are
-explicitly rejected rather than silently dropping the prompt or substituting
-one-shot mode. `instructions.inline` provides context; it does not by itself
-prove that an interactive turn has started. This branch is not merge-ready.
-Airlock support is not claimed.
+**Development status:** the desktop now prepares a private execution profile and
+asks explicitly for host-hook consent before spawning Sidecar. Card scope stays
+in `instructions.inline`; a short `--initial-prompt` bootstrap starts the TUI
+turn without using `-p` or simulated keystrokes. Requires the compatible Sidecar
+bootstrap/hook build. Packaged-desktop resource resolution, complete resume and
+uninstall semantics, and independent E2E acceptance remain pending; this branch
+is not merge-ready. Airlock support is not claimed.
 
 ## Supported Platforms
 
