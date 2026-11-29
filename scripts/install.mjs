@@ -1116,14 +1116,15 @@ async function run() {
 
     if (shouldRun('sidecar')) {
         const skillsDir = path.join(os.homedir(), '.config', 'sidecar', 'skills');
-        const entries = await fs.readdir(path.join(rootDir, 'skills'), { withFileTypes: true });
-        for (const entry of entries) {
-            if (!entry.isDirectory() || !entry.name.startsWith('agenfk') || isRepoPrivateCommand(entry.name)) continue;
-            const source = path.join(rootDir, 'skills', entry.name, 'SKILL.md');
-            if (!existsSync(source)) continue;
-            const destination = path.join(skillsDir, entry.name);
+        const commandsDir = path.join(rootDir, 'commands');
+        const entries = await fs.readdir(commandsDir);
+        for (const file of entries) {
+            if (!isInstallableMarkdown(file) || isRepoPrivateCommand(file)) continue;
+            const name = file.replace(/\.md$/, '');
+            const destination = path.join(skillsDir, name);
             await fs.mkdir(destination, { recursive: true });
-            await fs.copyFile(source, path.join(destination, 'SKILL.md'));
+            const content = withSkillName(readFileSync(path.join(commandsDir, file), 'utf8'), name);
+            await fs.writeFile(path.join(destination, 'SKILL.md'), content, 'utf8');
         }
         detail('Sidecar skills installed. Generate a card profile with agenfk integration sidecar-profile; review host hooks before authorizing them.');
     }

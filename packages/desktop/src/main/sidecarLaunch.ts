@@ -1,5 +1,4 @@
 import * as path from 'node:path';
-import { randomUUID } from 'node:crypto';
 import type { AgentCommand } from './agents.js';
 
 export interface SidecarLaunchRequest {
@@ -20,7 +19,7 @@ export interface SidecarLaunchDeps {
 export async function prepareSidecarLaunch(request: SidecarLaunchRequest, deps: SidecarLaunchDeps): Promise<AgentCommand> {
   const choice = await deps.consent();
   if (!choice.approved) throw new Error('Sidecar host hooks were not authorized. No session was started.');
-  const destination = path.join(deps.directory, request.itemId, `${randomUUID()}.toml`);
+  const destination = path.join(deps.directory, `${request.itemId}.toml`);
   const profile = await deps.prepare({
     itemId: request.itemId, destination, profile: choice.profile, cwd: request.cwd,
     executable: deps.executable, context: request.prompt,

@@ -21,7 +21,7 @@ describe('Sidecar card launch preparation', () => {
       consent: async () => ({ approved: true, profile: '/chosen.toml' }),
       prepare: async value => { input = value; return value.destination; },
     });
-    expect(input).toMatchObject({ itemId: 'card', cwd: '/workspace', profile: '/chosen.toml', context: 'Card scope' });
+    expect(input).toMatchObject({ itemId: 'card', cwd: '/workspace', profile: '/chosen.toml', context: 'Card scope', destination: '/private/profiles/card.toml' });
     expect(command.args).toContain('--allow-host-hooks');
     expect(command.args).toContain('--initial-prompt');
     expect(command.args).not.toContain('-p');

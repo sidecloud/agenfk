@@ -67,7 +67,7 @@ async function main() {
     const input = JSON.parse(text);
     try {
         const settings = JSON.parse(readFileSync(join(homedir(), '.agenfk', 'config.json'), 'utf8'));
-        if (settings.pausedIntegrations?.includes('sidecar')) {
+        if (settings.pausedIntegrations?.includes('sidecar') && input.event !== 'SessionEnd') {
             process.stdout.write(JSON.stringify(input.event === 'Stop' ? { decision: 'accept' } : input.event === 'PostToolUse' ? { additional_context: '' } : input.event === 'PreToolUse' ? { decision: 'allow' } : {}));
             return;
         }

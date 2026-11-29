@@ -420,7 +420,11 @@ export class PtyRegistry {
     if (req.agentId === 'sidecar' && req.itemId) {
       if (!this.deps.prepareSidecar) throw new Error('Sidecar card integration is unavailable in this build.');
       command = await this.deps.prepareSidecar({ itemId: req.itemId, cwd, prompt: prompt ?? '', command });
-      freshCommand = command;
+      // Reuse the consented profile, but never reuse a failed resume argv.
+      const freshArgs = [...command.args];
+      const resumeIndex = freshArgs.indexOf('--resume');
+      if (resumeIndex >= 0) freshArgs.splice(resumeIndex, 2);
+      freshCommand = { file: command.file, args: freshArgs };
     }
 
     // Never for an attach: herdr IS the multiplexer that makes the session
