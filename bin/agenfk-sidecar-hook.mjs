@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { homedir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -63,6 +65,15 @@ async function main() {
         if (text.length > 1024 * 1024) throw new Error('Sidecar event is too large');
     }
     const input = JSON.parse(text);
+    try {
+        const settings = JSON.parse(readFileSync(join(homedir(), '.agenfk', 'config.json'), 'utf8'));
+        if (settings.pausedIntegrations?.includes('sidecar')) {
+            process.stdout.write(JSON.stringify(input.event === 'Stop' ? { decision: 'accept' } : input.event === 'PostToolUse' ? { additional_context: '' } : input.event === 'PreToolUse' ? { decision: 'allow' } : {}));
+            return;
+        }
+    } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+    }
     const reply = handleEvent(input, {
         itemId: process.argv[2],
         run: (script, payload, args = []) => execute(join(directory, script), args, payload, input),
