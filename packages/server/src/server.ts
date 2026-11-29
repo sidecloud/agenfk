@@ -6428,10 +6428,10 @@ app.post("/active-work", asyncHandler(async (req: any, res: any) => {
  * GH-389: the session-to-card journal token attribution reads. A session is on
  * a card from the moment the gatekeeper authorizes it there (this route, sent
  * by the CLI with the harness's own transcript session id) or it verifies the
- * card (handleValidate below). Only clients whose session logs are ingested
- * mean anything here; the id is a plain identifier, never a path.
+ * Session identities may be journaled before a client's token ingestion exists;
+ * accepting an identity here does not claim its usage is ingested.
  */
-const SESSION_CARD_CLIENTS = new Set<string>(TOKEN_CLIENTS);
+const SESSION_CARD_CLIENTS = new Set<string>([...TOKEN_CLIENTS, 'sidecar']);
 const SESSION_CARD_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
 
 /** Why a (client, session) pair cannot go in the journal, or null when it can. */

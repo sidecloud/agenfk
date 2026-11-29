@@ -9,6 +9,17 @@ import { describe, it, expect } from 'vitest';
 import { harnessActor } from '../harnessModel';
 
 describe('harnessActor', () => {
+  it('names the native Sidecar session without inheriting a parent harness identity', () => {
+    expect(harnessActor({ AGENFK_HARNESS: 'sidecar', AGENFK_SESSION_ID: 'native-123',
+      CLAUDE_CODE_SESSION_ID: 'parent-456' }, '/nonexistent'))
+      .toEqual({ client: 'sidecar', sessionId: 'native-123' });
+  });
+
+  it('does not infer Sidecar from a generic session id alone or accept paths', () => {
+    expect(harnessActor({ AGENFK_SESSION_ID: 'native-123' }, '/nonexistent')).toBeNull();
+    expect(harnessActor({ AGENFK_HARNESS: 'sidecar', AGENFK_SESSION_ID: '../invalid' }, '/nonexistent'))
+      .toBeNull();
+  });
   it('names a Codex author by its thread id', () => {
     expect(harnessActor({ CODEX_THREAD_ID: '01a0d326-617d-73b1-ba6d-bd8b20b56ee2' }, '/nonexistent')).toEqual({ client: 'codex', sessionId: '01a0d326-617d-73b1-ba6d-bd8b20b56ee2' });
   });
