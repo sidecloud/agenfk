@@ -19,6 +19,7 @@ import {
   isAgenfkCliWrapper,
   SYSTEM_DIR_DATA_ENTRY,
 } from './uninstall-helpers.mjs';
+import { uninstallSidecarProfiles } from './sidecar-lifecycle.mjs';
 import { runTool } from './client-cli.mjs';
 
 const RED = '\x1b[31m';
@@ -338,6 +339,8 @@ async function run() {
         }
         return removed;
     });
+
+    await step('Sidecar managed profiles', shouldRun('sidecar'), uninstallSidecarProfiles);
 
     // 4. CLI symlink + all hook scripts in ~/.local/bin (#88 Bug 2: was gatekeeper-only)
     await step('~/.local/bin scripts (agenfk CLI + hooks)', !onlyPlatform, async () => {

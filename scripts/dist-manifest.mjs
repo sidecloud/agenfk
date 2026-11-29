@@ -17,6 +17,7 @@ export const DIST_INCLUDE = [
     // ./*.mjs import of the shipped scripts (enforced by dist-ships-uninstaller.test).
     'scripts/sidecar-profile.mjs',
     'scripts/sidecar-setup.mjs',
+    'scripts/sidecar-lifecycle.mjs',
     'scripts/install-helpers.mjs',
     'scripts/client-cli.mjs',
     'scripts/private-file.mjs',

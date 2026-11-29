@@ -35,7 +35,6 @@ import { ensureLocalIgnored, stripLegacyProjectId, readLegacyProjectId, projectF
 import { upgradeExtractCommand, tarVersionText } from './tarFlags.js';
 import { hubBannerMessages } from './hubBanner.js';
 
-import { pathToFileURL } from 'node:url';
 const program = new Command();
 const API_URL = getApiUrl();
 
@@ -1658,7 +1657,9 @@ integrationCommand
   .action(async (options) => {
     try {
       const { data: item } = await axios.get(`${API_URL}/items/${encodeURIComponent(options.itemId)}`);
-      const helper = pathToFileURL(path.join(agenfkSystemDir(), 'scripts', 'sidecar-setup.mjs')).href;
+      // CLI is emitted as CommonJS: Node's require(ESM) accepts a filesystem
+      // path, not the file: URL produced by a transpiled dynamic import.
+      const helper = path.join(agenfkSystemDir(), 'scripts', 'sidecar-setup.mjs');
       const { setupSidecarProfile } = await import(helper);
       const destination = await setupSidecarProfile({
         itemId: item.id, destination: options.output, profile: options.profile,
