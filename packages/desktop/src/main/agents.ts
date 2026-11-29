@@ -339,6 +339,7 @@ const AGENTS: ReadonlyArray<AgentEntry> = [
     id: 'sidecar',
     label: 'Sidecar',
     command: { file: 'sidecar', args: [] },
+    promptArgs: prompt => ['--initial-prompt', prompt],
     printArgs: prompt => ['-p', prompt],
     session: {
       fresh: () => [],
@@ -397,9 +398,6 @@ export function resolveAgentCommand(agentId: string, opts: SpawnOptions = {}): A
    * be parsed before the thing that is not a flag. Absent for an agent with no
    * verified positional — the session still opens, it just opens empty.
    */
-  if (agentId === 'sidecar' && opts.prompt && !opts.resume) {
-    throw new Error('Sidecar does not yet support an initial prompt in interactive mode. Use a one-shot query explicitly or open Sidecar and enter the card request interactively.');
-  }
   const promptArgs = opts.prompt && found.promptArgs ? found.promptArgs(opts.prompt) : [];
   if (!sessionArgs.length && !approveArgs.length && !promptArgs.length) return found.command;
   return {

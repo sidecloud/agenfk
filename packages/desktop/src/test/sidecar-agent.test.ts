@@ -10,9 +10,9 @@ describe('Sidecar as a native agent choice', () => {
     expect(resolveAgentCommand('sidecar')).toEqual({ file: 'sidecar', args: [] });
   });
 
-  it('does not invent an interactive initial-prompt flag or a session-id override', () => {
-    expect(() => resolveAgentCommand('sidecar', { prompt: 'Investigate this card' }))
-      .toThrow('initial prompt in interactive mode');
+  it('uses the native interactive bootstrap without inventing a session-id override', () => {
+    expect(resolveAgentCommand('sidecar', { prompt: 'Investigate this card' }))
+      .toEqual({ file: 'sidecar', args: ['--initial-prompt', 'Investigate this card'] });
     expect(resolveAgentCommand('sidecar', { autoApprove: true }))
       .toEqual({ file: 'sidecar', args: [] });
     expect(canDictateSessionId('sidecar')).toBe(false);

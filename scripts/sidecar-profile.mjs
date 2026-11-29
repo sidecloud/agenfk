@@ -9,13 +9,21 @@ export function configureSidecarProfile(text, { node, hook, itemId, context = ''
     if (!isAbsolute(node) || !isAbsolute(hook)) throw new Error('Sidecar hook executables must be absolute');
     if (!itemId || typeof itemId !== 'string') throw new Error('An explicit card is required');
     const profile = parse(text);
+    const ownership = profile.agenfk_sidecar;
+    if (ownership?.base_inline !== undefined) {
+        profile.instructions ??= {};
+        profile.instructions.inline = ownership.base_inline;
+    }
+    const previousCommands = ownership?.commands ?? [];
+    const baseInline = profile.instructions?.inline ?? '';
     const hooks = profile.hooks ?? { version: 1 };
     if (hooks.version !== 1) throw new Error('Unsupported Sidecar hook version');
     for (const event of EVENTS) {
         const existing = hooks[event] ?? [];
         if (!Array.isArray(existing)) throw new Error(`Invalid hooks.${event}`);
         const unrelated = existing.filter(handler => !(Array.isArray(handler.command)
-            && handler.command[0] === node && handler.command[1] === hook));
+            && ((handler.command[0] === node && handler.command[1] === hook)
+                || previousCommands.some(command => JSON.stringify(command) === JSON.stringify(handler.command)))));
         const handler = {
             command: [node, hook, itemId],
             timeout_ms: 60000,
@@ -27,6 +35,7 @@ export function configureSidecarProfile(text, { node, hook, itemId, context = ''
         if (hooks[event].length > 16) throw new Error(`Too many ${event} handlers`);
     }
     profile.hooks = hooks;
+    profile.agenfk_sidecar = { version: 1, base_inline: baseInline, commands: [[node, hook, itemId]] };
     if (context) {
         profile.instructions ??= {};
         const block = `AgEnFK card: ${itemId}\n${context}`;

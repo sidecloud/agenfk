@@ -29,6 +29,15 @@ describe('Sidecar profile setup', () => {
         expect(() => configureSidecarProfile(original, { ...options, itemId: '' })).toThrow('explicit card');
     });
 
+    it('replaces managed scope and commands after changing card and executable paths', () => {
+        const first = configureSidecarProfile(original, options);
+        const changed = configureSidecarProfile(first, { ...options, node: '/new/node', hook: '/new/adapter.mjs', itemId: 'other-card', context: 'new scope' });
+        const profile = parse(changed);
+        expect(profile.instructions.inline).toBe('original instructions\n\nAgEnFK card: other-card\nnew scope');
+        expect(profile.hooks.PreToolUse).toHaveLength(1);
+        expect(profile.hooks.PreToolUse[0].command).toEqual(['/new/node', '/new/adapter.mjs', 'other-card']);
+    });
+
     it('writes only the generated profile with restricted permissions', async () => {
         const directory = await mkdtemp(join(tmpdir(), 'agenfk-sidecar-profile-'));
         try {
