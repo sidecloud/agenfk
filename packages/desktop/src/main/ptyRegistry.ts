@@ -91,6 +91,7 @@ export interface PtyRegistryDeps {
    * than sent by the renderer, so what starts the agent is the CARD's text and
    * not whatever a caller decided to put in somebody else's terminal.
    */
+  readonly prepareSidecar?: (input: { itemId: string; cwd: string; prompt: string; command: { file: string; args: readonly string[] } }) => Promise<{ file: string; args: readonly string[] }>;
   readonly promptFor?: (itemId: string) => Promise<string | null>;
 
   /** Sends a message to one window only. */
@@ -347,7 +348,7 @@ export class PtyRegistry {
       ? await this.deps.promptFor(req.itemId).catch(() => null)
       : null;
 
-    const command = isShell
+    let command = isShell
       ? resolveShellCommand()
       : attaching
         ? herdrAttachCommand()
@@ -401,7 +402,7 @@ export class PtyRegistry {
      * the modes are argv TEMPLATES, not a base plus a switch — codex's resume
      * is a SUBCOMMAND (`codex resume <id>`), so there is no flag to remove.
      */
-    const freshCommand = isShell
+    let freshCommand = isShell
       ? command
       : attaching
         // There is no "fresh" attach. The session exists or it does not, and a
@@ -415,6 +416,16 @@ export class PtyRegistry {
           agentSessionId,
           resume: false,
         });
+
+    if (req.agentId === 'sidecar' && req.itemId) {
+      if (!this.deps.prepareSidecar) throw new Error('Sidecar card integration is unavailable in this build.');
+      command = await this.deps.prepareSidecar({ itemId: req.itemId, cwd, prompt: prompt ?? '', command });
+      // Reuse the consented profile, but never reuse a failed resume argv.
+      const freshArgs = [...command.args];
+      const resumeIndex = freshArgs.indexOf('--resume');
+      if (resumeIndex >= 0) freshArgs.splice(resumeIndex, 2);
+      freshCommand = { file: command.file, args: freshArgs };
+    }
 
     // Never for an attach: herdr IS the multiplexer that makes the session
     // outlive this app, so wrapping it in tmux would nest one inside the other

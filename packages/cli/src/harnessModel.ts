@@ -549,6 +549,13 @@ export function resolveFromOptions(
  * Null when neither names a session.
  */
 export function harnessActor(env: NodeJS.ProcessEnv = process.env, home: string = os.homedir()): { client: string; sessionId: string } | null {
+  // The native Sidecar adapter supplies both fields from the hook envelope.
+  // Prefer this explicit identity over inherited variables from a parent harness.
+  const sidecarSession = env.AGENFK_SESSION_ID;
+  if (env.AGENFK_HARNESS === 'sidecar' && typeof sidecarSession === 'string'
+      && /^[A-Za-z0-9_-]{1,128}$/.test(sidecarSession)) {
+    return { client: 'sidecar', sessionId: sidecarSession };
+  }
   const file = env.PI_SESSION_FILE;
   const piRoot = path.join(home, '.pi', 'agent', 'sessions') + path.sep;
   if (typeof file === 'string' && file.endsWith('.jsonl') && file.startsWith(piRoot) && isFile(file)) {

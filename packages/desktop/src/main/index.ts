@@ -8,6 +8,8 @@
  * needs no special case for app:// or file://, and nothing about the web flow
  * has to change to support the desktop one.
  */
+import { prepareSidecarLaunch } from './sidecarLaunch.js';
+import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow, dialog, ipcMain, Notification, shell, utilityProcess, type UtilityProcess } from 'electron';
 import * as path from 'path';
 import * as os from 'os';
@@ -505,6 +507,31 @@ async function boot(): Promise<void> {
          * Read from the server here so the text is the CARD's — the renderer
          * never supplies what gets typed into a terminal.
          */
+        prepareSidecar: async request => {
+          const root = app.isPackaged
+            ? path.join(os.homedir(), '.agenfk-system')
+            : path.resolve(__dirname, '../../../..');
+          const { setupSidecarProfile } = await import(pathToFileURL(path.join(root, 'scripts', 'sidecar-setup.mjs')).href);
+          const executable = await locateExecutable('sidecar');
+          if (!executable) throw new Error('Sidecar is not installed or is unavailable on PATH.');
+          return prepareSidecarLaunch(request, {
+            executable,
+            directory: path.join(app.getPath('userData'), 'sidecar-profiles'),
+            prepare: setupSidecarProfile,
+            consent: async () => {
+              const response = await dialog.showMessageBox({
+                type: 'warning', title: 'Authorize AgEnFK hooks for Sidecar',
+                message: 'AgEnFK hooks execute on the host with your user permissions.',
+                detail: 'This session will use a private snapshot of your Sidecar profile and the card context. Tool sandbox settings remain unchanged. Authorize only if you trust this AgEnFK installation.',
+                buttons: ['Cancel', 'Use default profile', 'Choose profile'], defaultId: 0, cancelId: 0,
+              });
+              if (response.response === 0) return { approved: false };
+              if (response.response === 1) return { approved: true };
+              const selected = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'Sidecar profile', extensions: ['toml'] }] });
+              return selected.canceled ? { approved: false } : { approved: true, profile: selected.filePaths[0] };
+            },
+          });
+        },
         promptFor: async itemId => {
           const res = await httpGet(port, `/items/${encodeURIComponent(itemId)}`);
           if (!res || res.status >= 300) return null;

@@ -15,6 +15,9 @@ export const DIST_INCLUDE = [
     // source, so anything omitted here can never be updated post-install
     // (e.g. the #88 uninstaller fix). Keep this in sync with every local
     // ./*.mjs import of the shipped scripts (enforced by dist-ships-uninstaller.test).
+    'scripts/sidecar-profile.mjs',
+    'scripts/sidecar-setup.mjs',
+    'scripts/sidecar-lifecycle.mjs',
     'scripts/install-helpers.mjs',
     'scripts/client-cli.mjs',
     'scripts/private-file.mjs',
@@ -24,6 +27,7 @@ export const DIST_INCLUDE = [
     'clauderules/',
     'codexrules/',
     'cursorrules/',
+    'sidecarrules/',
     'geminirules/',
     'skills/',
     'packages/core/package.json',

@@ -335,6 +335,17 @@ const AGENTS: ReadonlyArray<AgentEntry> = [
   // gemini was not installed on the machine where the others were verified with
   // `--help`, so claiming resume support would be guessing about a command line
   // nobody has run. It resolves to "cannot resume" until someone checks.
+  {
+    id: 'sidecar',
+    label: 'Sidecar',
+    command: { file: 'sidecar', args: [] },
+    promptArgs: prompt => ['--initial-prompt', prompt],
+    printArgs: prompt => ['-p', prompt],
+    session: {
+      fresh: () => [],
+      resume: id => ['--resume', id],
+    },
+  },
   { id: 'gemini', label: 'Gemini CLI', command: { file: 'gemini', args: [] } },
   // A login shell has no conversation to resume. Out by nature.
   { id: 'shell', label: 'Shell', command: platform.shellAgent(process.env, accountShell()) },

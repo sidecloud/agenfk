@@ -54,6 +54,7 @@ const INTEGRATION_ALIASES: Record<string, string> = {
   codex: 'codex',
   gemini: 'gemini',
   'gemini-cli': 'gemini',
+  sidecar: 'sidecar',
   pi: 'pi',
 };
 const INTEGRATION_LABELS: Record<string, string> = {
@@ -75,6 +76,7 @@ const INTEGRATION_LABELS: Record<string, string> = {
    * integration-list-covers-what-ships.test.ts now derives the expected set
    * from the installer so the next divergence fails instead of misleading.
    */
+  sidecar: 'Sidecar',
   pi: 'Pi',
 };
 
@@ -1645,6 +1647,30 @@ program
 const integrationCommand = program
   .command('integration')
   .description('Manage individual AI editor and agent integrations');
+
+integrationCommand
+  .command('sidecar-profile')
+  .description('Generate a private card-scoped Sidecar profile from its native profile dump; does not launch or grant host permissions')
+  .requiredOption('--item-id <id>', 'Card to authorize and record')
+  .requiredOption('--output <path>', 'Generated profile destination (never the source profile)')
+  .option('--profile <path>', 'Source Sidecar profile; otherwise use Sidecar default resolution')
+  .action(async (options) => {
+    try {
+      const { data: item } = await axios.get(`${API_URL}/items/${encodeURIComponent(options.itemId)}`);
+      // CLI is emitted as CommonJS: Node's require(ESM) accepts a filesystem
+      // path, not the file: URL produced by a transpiled dynamic import.
+      const helper = path.join(agenfkSystemDir(), 'scripts', 'sidecar-setup.mjs');
+      const { setupSidecarProfile } = await import(helper);
+      const destination = await setupSidecarProfile({
+        itemId: item.id, destination: options.output, profile: options.profile,
+        context: `Title: ${item.title}\nDescription: ${item.description ?? ''}\nLoad the agenfk skill and consult this card before working.`,
+      });
+      console.log(`Created ${destination}. Review its hooks before using sidecar --allow-host-hooks -c <profile>.`);
+    } catch (error: any) {
+      console.error(chalk.red(error.message));
+      process.exitCode = 1;
+    }
+  });
 
 integrationCommand
   .command('list')
