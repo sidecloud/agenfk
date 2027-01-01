@@ -36,6 +36,7 @@
  * resolveDesktopPaths and the packaging tests both key off this layout.
  */
 const serverResources = [
+  { from: 'build/sidecar', to: 'packages/sidecar' },
   { from: 'build/server-bundle', to: 'packages/server/dist' },
   { from: '../server/package.json', to: 'packages/server/package.json' },
   { from: '../core/package.json', to: 'packages/core/package.json' },

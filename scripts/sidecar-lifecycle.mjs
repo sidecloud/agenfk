@@ -1,7 +1,7 @@
 import { readFile, lstat, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, isAbsolute } from 'node:path';
-import { removeSidecarIntegration, writeSidecarProfile } from './sidecar-profile.mjs';
+import { writePrivateFileSync } from './private-file.mjs';
 
 // Separate from config.json: registration must not overwrite concurrent server settings.
 const registryPath = () => join(homedir(), '.agenfk', 'sidecar-profiles.json');
@@ -21,7 +21,7 @@ async function readRegistry() {
 export async function registerSidecarProfile(destination) {
     const registry = await readRegistry();
     registry.profiles = [...new Set([...registry.profiles, destination])];
-    await writeSidecarProfile(registryPath(), JSON.stringify(registry, null, 2));
+    writePrivateFileSync(registryPath(), JSON.stringify(registry, null, 2));
 }
 
 export async function uninstallSidecarProfiles() {
@@ -35,9 +35,10 @@ export async function uninstallSidecarProfiles() {
                 throw new Error('not a regular file at the registered canonical path');
             }
             const original = await readFile(destination, 'utf8');
+            const { removeSidecarIntegration } = await import('./sidecar-profile.mjs');
             const cleaned = removeSidecarIntegration(original);
             if (cleaned !== original) {
-                await writeSidecarProfile(destination, cleaned);
+                writePrivateFileSync(destination, cleaned);
                 changed = true;
             }
         } catch (error) {

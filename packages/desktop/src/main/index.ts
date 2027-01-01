@@ -508,16 +508,36 @@ async function boot(): Promise<void> {
          * never supplies what gets typed into a terminal.
          */
         prepareSidecar: async request => {
+          const settings = path.join(os.homedir(), '.agenfk', 'config.json');
+          if (existsSync(settings) && JSON.parse(readFileSync(settings, 'utf8')).pausedIntegrations?.includes('sidecar')) {
+            throw new Error('Sidecar integration is paused. Run agenfk resume sidecar before starting a card.');
+          }
           const root = app.isPackaged
-            ? path.join(os.homedir(), '.agenfk-system')
+            ? path.join(process.resourcesPath, 'packages', 'sidecar')
             : path.resolve(__dirname, '../../../..');
-          const { setupSidecarProfile } = await import(pathToFileURL(path.join(root, 'scripts', 'sidecar-setup.mjs')).href);
+          const { prepareSidecarProfile } = await import(pathToFileURL(path.join(root, 'scripts', 'sidecar-setup.mjs')).href);
           const executable = await locateExecutable('sidecar');
           if (!executable) throw new Error('Sidecar is not installed or is unavailable on PATH.');
           return prepareSidecarLaunch(request, {
             executable,
             directory: path.join(app.getPath('userData'), 'sidecar-profiles'),
-            prepare: setupSidecarProfile,
+            prepare: async input => {
+              // process.execPath here is the desktop application, not Node.
+              const node = await locateExecutable('node');
+              if (!node) throw new Error('Sidecar hooks require Node.js on your login PATH.');
+              return prepareSidecarProfile({
+                ...input, node,
+                confirmHooks: async (commands: string[]) => {
+                  const choice = await dialog.showMessageBox({
+                    type: 'warning', title: 'Additional Sidecar hooks',
+                    message: 'This profile declares other commands that would also run on the host.',
+                    detail: commands.join('\n'), buttons: ['Cancel', 'Trust these commands'],
+                    defaultId: 0, cancelId: 0,
+                  });
+                  return choice.response === 1;
+                },
+              });
+            },
             consent: async () => {
               const response = await dialog.showMessageBox({
                 type: 'warning', title: 'Authorize AgEnFK hooks for Sidecar',

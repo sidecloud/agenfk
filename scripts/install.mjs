@@ -1,4 +1,5 @@
 import fs from 'fs/promises';
+import { sharesClaudeSkills, syncSidecarSkills, syncSidecarMcp } from './sidecar-files.mjs';
 import { existsSync, chmodSync, writeFileSync, readdirSync, copyFileSync, readFileSync, renameSync, rmSync } from 'fs';
 import os from 'os';
 import path from 'path';
@@ -965,7 +966,8 @@ async function run() {
     detail(`${GREEN}[8b/14] Installing agenfk-flow skill...${NC}`);
 
     // Claude Code: ~/.claude/skills/<name>/SKILL.md (all 16 skills)
-    if (shouldRun('claude')) {
+    const sharedSkills = sharesClaudeSkills();
+    if (shouldRun('claude') && !sharedSkills) {
         const claudeSkillsDir = path.join(os.homedir(), '.claude', 'skills');
         const commandsDir = path.join(rootDir, 'commands');
         if (existsSync(commandsDir)) {
@@ -1057,7 +1059,7 @@ async function run() {
     // This path is the primary skill discovery location for Codex and is also supported
     // by OpenCode, Gemini CLI, Cursor, and other agents-compatible tools.
     detail(`${GREEN}[8e/14] Installing universal skills (~/.agents/skills/)...${NC}`);
-    {
+    if (onlyPlatform !== 'sidecar') {
         const agentsSkillsDir = path.join(os.homedir(), '.agents', 'skills');
         const commandsDir = path.join(rootDir, 'commands');
         if (existsSync(commandsDir)) {
@@ -1084,7 +1086,7 @@ async function run() {
     // they used to ship globally, so upgrades must delete the old copies from
     // every client target (uninstall already removes them via the agenfk* glob).
     detail(`${GREEN}[8f/14] Removing stale repo-private release commands...${NC}`);
-    {
+    if (onlyPlatform !== 'sidecar') {
         const stale = ['agenfk-release', 'agenfk-release-beta', 'agenfk-release-hub'];
         const targets = [];
         for (const name of stale) {
@@ -1098,7 +1100,7 @@ async function run() {
             const geminiName = name.replace(/^agenfk-/, '');
             targets.push(
                 path.join(os.homedir(), '.claude', 'commands', `${name}.md`),
-                path.join(os.homedir(), '.claude', 'skills', name),
+                ...(sharedSkills ? [] : [path.join(os.homedir(), '.claude', 'skills', name)]),
                 path.join(os.homedir(), '.config', 'opencode', 'commands', `${name}.md`),
                 path.join(os.homedir(), '.config', 'opencode', 'skills', name),
                 path.join(os.homedir(), '.gemini', 'commands', 'agenfk', `${geminiName}.toml`),
@@ -1114,18 +1116,16 @@ async function run() {
         }
     }
 
-    if (shouldRun('sidecar')) {
-        const skillsDir = path.join(os.homedir(), '.config', 'sidecar', 'skills');
-        const commandsDir = path.join(rootDir, 'commands');
-        const entries = await fs.readdir(commandsDir);
-        for (const file of entries) {
-            if (!isInstallableMarkdown(file) || isRepoPrivateCommand(file)) continue;
-            const name = file.replace(/\.md$/, '');
-            const destination = path.join(skillsDir, name);
-            await fs.mkdir(destination, { recursive: true });
-            const content = withSkillName(readFileSync(path.join(commandsDir, file), 'utf8'), name);
-            await fs.writeFile(path.join(destination, 'SKILL.md'), content, 'utf8');
-        }
+    const installSidecar = shouldRun('sidecar') && (onlyPlatform || existsSync(path.join(os.homedir(), '.config', 'sidecar'))
+        || runTool('sidecar', ['--version'], { stdio: 'ignore' }).status === 0);
+    const owners = [];
+    if (sharedSkills && shouldRun('claude')) owners.push('claude');
+    if (installSidecar) owners.push('sidecar');
+    if (owners.length) await syncSidecarSkills(rootDir, owners);
+    if (installSidecar) {
+        if (noMcpArg) await syncSidecarMcp(rootDir, 'remove');
+        else if (withMcpArg) await syncSidecarMcp(rootDir, 'enable');
+        else if (process.argv.includes('--resume-sidecar')) await syncSidecarMcp(rootDir, 'resume');
         detail('Sidecar skills installed. Generate a card profile with agenfk integration sidecar-profile; review host hooks before authorizing them.');
     }
 

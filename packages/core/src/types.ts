@@ -30,6 +30,7 @@ export const TOKEN_CLIENTS = [
   'opencode',
   'pi',
   'agy',
+  'sidecar',
 ] as const;
 
 export type TokenClient = typeof TOKEN_CLIENTS[number];

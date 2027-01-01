@@ -43,12 +43,12 @@ async function readStdin() {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-function apiBase() {
+function apiBase(fallback = 'http://127.0.0.1:3000') {
   try {
     const port = parseInt(readFileSync(PORT_FILE, 'utf8').trim(), 10);
     if (Number.isInteger(port) && port > 0) return `http://127.0.0.1:${port}`;
   } catch { /* fall through */ }
-  return 'http://127.0.0.1:3000';
+  return fallback;
 }
 
 async function api(path, init) {
@@ -57,7 +57,9 @@ async function api(path, init) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 1500);
   try {
-    const res = await fetch(`${apiBase()}${path}`, {
+    const base = init?.headers?.['x-agenfk-internal'] ? apiBase(null) : apiBase();
+    if (!base) return null;
+    const res = await fetch(`${base}${path}`, {
       ...init,
       signal: controller.signal,
       headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
@@ -269,8 +271,30 @@ async function ensureRun(sessionId, readActiveWork, projectId, payload) {
   // alone let it short-circuit ahead of the note, so switching cards mid
   // session kept posting to the first card's run — the wrong-card failure this
   // whole design exists to prevent. The key is session + item.
-  const item = await activeItem(readActiveWork, sessionId, projectId);
+  const child = CLIENT === 'sidecar' && payload.sidecar_item_id;
+  const reviewer = child && payload.hook_event_name === 'SubagentStart';
+  if (child && !reviewer) {
+    const cacheKey = sessionId + '::' + child;
+    const runId = readRunMap()[cacheKey];
+    if (runId) return { runId, cacheKey };
+  }
+  const item = reviewer
+    ? await api('/items/' + encodeURIComponent(child))
+    : await activeItem(readActiveWork, sessionId, projectId);
+  if (reviewer && (!projectId || item?.projectId !== projectId || item?.id !== child)) return null;
   if (!item) return null;
+
+  // A read-only Sidecar child has its own usage journal and never goes
+  // through the edit gate that normally associates a session with a card.
+  if (reviewer && sessionId) {
+    let token;
+    try { token = readFileSync(join(AGENFK_DIR, 'verify-token'), 'utf8').trim(); }
+    catch { /* Run reporting also works without usage attribution. */ }
+    if (token) await api('/session-cards', {
+      method: 'POST', redirect: 'error', headers: { 'x-agenfk-internal': token },
+      body: JSON.stringify({ client: CLIENT, sessionId, itemId: item.id }),
+    });
+  }
 
   const cacheKey = `${sessionId || 'nosession'}::${item.id}`;
   const map = readRunMap();
@@ -285,7 +309,7 @@ async function ensureRun(sessionId, readActiveWork, projectId, payload) {
       itemId: item.id,
       projectId: item.projectId,
       step: item.status,
-      actor: 'worker',
+      actor: reviewer ? 'reviewer' : 'worker',
       harness: CLIENT,
       model: runModel(process.env, payload),
       sessionId: sessionId || undefined,
@@ -336,12 +360,15 @@ async function main() {
    * own deadline, meant a single slow request could eat the budget for all of
    * them. There is no ordering between runs.
    */
-  if (closesRun(payload.hook_event_name)) {
+  const reviewerStop = CLIENT === 'sidecar' && payload.hook_event_name === 'SubagentStop';
+  if (reviewerStop || closesRun(payload.hook_event_name)) {
     const map = readRunMap();
     const prefix = `${payload.session_id || 'nosession'}::`;
-    const mine = Object.entries(map).filter(([key]) => key.startsWith(prefix));
+    const mine = Object.entries(map).filter(([key]) => reviewerStop
+      ? key === prefix + payload.sidecar_item_id
+      : key.startsWith(prefix));
     await Promise.all(mine.map(async ([key, runId]) => {
-      await api(`/agent-runs/${runId}`, { method: 'PATCH', body: JSON.stringify({ status: 'done' }) });
+      await api(`/agent-runs/${runId}`, { method: 'PATCH', body: JSON.stringify({ status: reviewerStop && payload.sidecar_failed ? 'failed' : 'done' }) });
       forgetRun(key);
     }));
     return;
@@ -362,7 +389,9 @@ async function main() {
   ]).catch(() => [{}, {}]);
   if (!toRunEvent || !readActiveWork) return;
 
-  const event = toRunEvent(payload);
+  const event = CLIENT === 'sidecar' && payload.hook_event_name === 'SubagentStart'
+    ? { lane: 'reviewer', kind: 'dispatch', text: 'Sidecar read-only review' }
+    : toRunEvent(payload);
   if (!event) return;
 
   // The session's OWN project, from its cwd — not from the note. Comparing

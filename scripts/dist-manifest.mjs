@@ -15,6 +15,7 @@ export const DIST_INCLUDE = [
     // source, so anything omitted here can never be updated post-install
     // (e.g. the #88 uninstaller fix). Keep this in sync with every local
     // ./*.mjs import of the shipped scripts (enforced by dist-ships-uninstaller.test).
+    'scripts/sidecar-files.mjs',
     'scripts/sidecar-profile.mjs',
     'scripts/sidecar-setup.mjs',
     'scripts/sidecar-lifecycle.mjs',

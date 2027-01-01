@@ -4,6 +4,8 @@ import { ingestOnce, type IngestionSource } from './watcher';
 import { parseClaudeCodeJsonl, hasSubagents } from './parsers/claude-code';
 import { reattributeNestedHelpers, reattributeSubagentUsage } from './reattribute';
 import { parseCodexJsonl } from './parsers/codex';
+import { sidecarSessionId, sidecarSessions } from '@agenfk/core';
+import { parseSidecarJsonl } from './parsers/sidecar';
 import { parsePiJsonl } from './parsers/pi';
 import { parseAgyJsonl } from './parsers/agy';
 
@@ -30,6 +32,7 @@ export function defaultIngestionSources(
     { client: 'claude-code', rootDir: path.join(claudeDir, 'projects'), matches: jsonl, parser: parseClaudeCodeJsonl, ownClaims: hasSubagents },
     { client: 'codex', rootDir: path.join(codexDir, 'sessions'), matches: jsonl, parser: parseCodexJsonl },
     { client: 'pi', rootDir: path.join(home, '.pi', 'agent', 'sessions'), matches: jsonl, parser: parsePiJsonl },
+    { client: 'sidecar', rootDir: sidecarSessions(home, env), matches: rel => !!sidecarSessionId(rel), parser: parseSidecarJsonl },
     { client: 'agy', rootDir: path.join(agyCliDir, 'brain'), matches: isAgyTranscript, parser: parseAgyJsonl, ownClaims: alwaysOwnClaims },
     { client: 'agy', rootDir: path.join(agyIdeDir, 'brain'), matches: isAgyTranscript, parser: parseAgyJsonl, ownClaims: alwaysOwnClaims },
   ];

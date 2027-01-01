@@ -90,32 +90,61 @@ This default flow is the main workflow, but AgEnFK is designed to adapt to how *
 
 ## Sidecar integration (Sidecloud fork)
 
-Sidecar is registered as a native agent option. Install its skills using
-`agenfk integration install sidecar`; pause/resume/uninstall use the existing
-integration commands. A compatible Sidecar build with command hooks is required.
+Install the AgEnFK skills with `agenfk integration install sidecar`. Sidecar
+reads `~/.config/sidecar/skills/<name>/SKILL.md`. Use a Sidecar build that
+discovers `~/.agents/skills` to reuse an identical universal skill. The
+installer preserves existing private installations and keeps a dedicated
+copy when Claude also owns the directory. The installer tracks the
+files it creates, including when Claude shares that directory via a symlink.
+It leaves pre-existing skills and locally modified copies alone. The lifecycle
+commands are `agenfk pause sidecar`, `agenfk resume sidecar` and
+`agenfk integration uninstall sidecar`.
 
-Generate a separate card-scoped profile from Sidecar's own configuration:
+Use `agenfk integration install sidecar --with-mcp` to register the optional
+stdio server in Sidecar's user `mcp.toml`. This is useful when the tool sandbox
+restricts CLI access to the local API. Stdio servers run with host permissions.
+Check for an existing project or user registration before enabling one.
+The managed entry gives MCP calls two hours to accommodate queued validation.
+If a call times out, check the card for an active run before retrying.
+AgEnFK leaves user-managed MCP entries unchanged.
+
+From the linked workspace, create a private profile for an active card.
 
 ```sh
 agenfk integration sidecar-profile --item-id <card-id> --output /absolute/path/execution.toml
 # Optionally select the source with --profile <profile-path-or-name>.
 ```
 
-The command invokes `sidecar profile dump`, preserves the resulting configuration,
-adds card context to `instructions.inline`, and reconciles AgEnFK-owned hooks.
-The profile is written privately and does not grant host permissions. Review it
-before explicitly starting `sidecar --allow-host-hooks -c <execution.toml>`.
-No sandbox-disable flag is added. Native hook responses are translated by the
-shipped `bin/agenfk-sidecar-hook.mjs`, reusing the existing enforcement, run and
-PR handlers. Edits require an explicit card, not an arbitrary active card.
+Review the generated profile and every command in its hooks before running
+`sidecar --allow-host-hooks -c /absolute/path/execution.toml`. The source
+profile stays intact. Desktop prompts for host authorization and starts the
+interactive turn with `--initial-prompt`. Both paths keep Sidecar's tool
+sandbox settings. Use a Sidecar build with native v1 hooks and `profile dump`.
 
-**Development status:** the desktop now prepares a private execution profile and
-asks explicitly for host-hook consent before spawning Sidecar. Card scope stays
-in `instructions.inline`; a short `--initial-prompt` bootstrap starts the TUI
-turn without using `-p` or simulated keystrokes. Requires the compatible Sidecar
-bootstrap/hook build. Packaged-desktop resource resolution, complete resume and
-uninstall semantics, and independent E2E acceptance remain pending; this branch
-is not merge-ready. Airlock support is not claimed.
+Desktop uses `--session-id` when available and falls back to
+`BENCH_SESSION_ID` on older builds. Reopening a card uses `--resume`
+without submitting the original prompt again. Usage comes from the native
+session journal. A provider can report cache reads without reporting writes.
+AgEnFK cannot recover a missing count from the prompt total.
+
+### Independent Sidecar reviews
+
+On builds that support read-only reviews, set `persist_subagent_sessions = true`
+under `[tools]` in the chosen profile. This saves child transcripts on disk.
+If the profile has an allowlist, include `agent` and the inspection tools the
+reviewer needs. Keep the setting off if the child history must stay ephemeral.
+
+At REVIEW, have the author obtain the card's `review_brief` and pass it to
+the native `agent` tool with `read_only: true`. The reviewer can inspect
+files and Git state. The author checks the report, fixes or explains each
+finding and requests another read with the returned `session_id` as
+`resume_id`. Use the child's `log_path` as the transcript for `record_review`.
+The latest reviewer run must have completed on this card. Check the
+`SubagentStart` and `SubagentStop` hooks if the run is missing or incomplete.
+Use a separate read-only Sidecar session on older builds.
+
+See the [integration plan](docs/SIDECAR_INTEGRATION_PLAN.md) for compatibility,
+the remaining real-session tests and the scope of the preview.
 
 ## Supported Platforms
 
@@ -123,12 +152,13 @@ is not merge-ready. Airlock support is not claimed.
 |---|---|---|---|
 | **Claude Code** | Fully Supported | PreToolUse hooks (mechanical) | Automatic blocking of workflow violations; gatekeeper + mcp-enforcer hooks install even in CLI-only mode |
 | **[pi](https://pi.dev)** (0.79+) | Fully Supported | Native extension (mechanical) | `~/.pi/agent/extensions/agenfk.ts`, auto-loaded via jiti (no build, no `node_modules`). Full enforcement parity with Claude Code — pre-edit gatekeeper + bash mcp-enforcer + PR-sizing reminder, all delegating to the same `~/.agenfk/bin/*.mjs` scripts. Resolves the model deterministically — primarily from pi's `~/.pi/agent/settings.json` `defaultModel`, with `ctx.getModel()` when pi exposes it live — so PR events carry the real model id + `harness=pi` |
+| **Sidecar** (fork preview) | Experimental | Native v1 hooks (mechanical) | Card-scoped write/edit gate, access checks, PR reminders, run tracking, native usage and review records. Airlock is unverified. |
 | **Opencode** | Fully Supported | CLI + skill integration | Native slash commands and skill system; MCP optional (`--with-mcp`) |
 | **Google Gemini CLI** | Fully Supported | CLI + workflow rules | Native slash commands and skill system; MCP optional (`--with-mcp`) |
 | **Cursor** | Experimental | Instructional (`.mdc` rules) | `alwaysApply: true` rule file |
 | **OpenAI Codex CLI** | Fully Supported | CLI + skills | Skills invoked via `$agenfk` (type `$` in Codex to browse); `AGENTS.md` workflow rules; MCP optional (`--with-mcp`) |
 
-> All platforms drive the workflow through the **`agenfk` CLI** by default — MCP is opt-in everywhere via `--with-mcp` (see [Installation & Setup](#installation--setup)). **Claude Code** and **[pi](https://pi.dev)** are the two clients with *mechanical* enforcement: Claude Code via PreToolUse hooks, pi via a native in-process extension. Both block edits when no AgEnFK task is active and both block the direct-DB / `curl localhost` bypass routes. Cursor remains experimental because it relies on instructional rules without mechanical enforcement hooks. Codex CLI accesses skills with `$skill-name` (not `/`).
+> Like Claude Code and pi, Sidecar can block edits before execution. In Sidecar this requires an authorized card profile. CLI and MCP access depend on the client and sandbox. See the [client comparison](AFK_ARCHITECTURE.md#supported-ai-clients) for details.
 
 ## Installation & Setup
 

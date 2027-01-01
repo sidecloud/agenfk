@@ -112,6 +112,7 @@ export function buildTmuxShellCommand(
   sessionName: string,
   agentId: string,
   extraArgs: readonly string[],
+  sidecar?: { file: string; id: string },
 ): string {
   if (!SAFE_NAME.test(sessionName)) {
     // It reaches a shell line. Accepting an arbitrary name would be command
@@ -126,7 +127,14 @@ export function buildTmuxShellCommand(
   // twice (`<shell> -l -l` for the Shell, and silently doubling for whichever agent gains
   // a base argument next). resolveAgentCommand is still called above, for the
   // closed-set gate and for the executable name.
-  const agentLine = [command.file, ...extraArgs].map(quote).join(' ');
+  // A running tmux server has a separate environment. Scope the identity
+  // to the agent, never to the server or the caller's login shell.
+  const executable = agentId === 'sidecar' && sidecar
+    ? ['env', '-u', 'AGENFK_MODEL', ...(extraArgs.includes('--session-id') || extraArgs.includes('--resume')
+        ? ['-u', 'BENCH_SESSION_ID'] : ['BENCH_SESSION_ID=' + sidecar.id]), 'AGENFK_SESSION_ID=' + sidecar.id,
+       'AGENFK_HARNESS=sidecar', sidecar.file]
+    : [command.file];
+  const agentLine = [...executable, ...extraArgs].map(quote).join(' ');
 
   // `=` forces an EXACT match. Without it tmux matches by prefix, so a session
   // named `agenfk-ab` would be attached for `agenfk-abc123` — putting the user

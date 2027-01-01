@@ -1659,7 +1659,7 @@ integrationCommand
       const { data: item } = await axios.get(`${API_URL}/items/${encodeURIComponent(options.itemId)}`);
       // CLI is emitted as CommonJS: Node's require(ESM) accepts a filesystem
       // path, not the file: URL produced by a transpiled dynamic import.
-      const helper = path.join(agenfkSystemDir(), 'scripts', 'sidecar-setup.mjs');
+      const helper = path.resolve(__dirname, '../../..', 'scripts', 'sidecar-setup.mjs');
       const { setupSidecarProfile } = await import(helper);
       const destination = await setupSidecarProfile({
         itemId: item.id, destination: options.output, profile: options.profile,
@@ -1781,7 +1781,9 @@ program
 
     for (const p of targets) {
       console.log(chalk.blue(`Pausing ${INTEGRATION_LABELS[p]}...`));
-      runIntegrationScript('uninstall.mjs', [`--only=${p}`, '--yes']);
+      const args = [`--only=${p}`, '--yes'];
+      if (p === 'sidecar') args.push('--pause-sidecar');
+      runIntegrationScript('uninstall.mjs', args);
     }
 
     const existing = getPausedIntegrations();
@@ -1838,6 +1840,7 @@ program
     for (const p of targets) {
       console.log(chalk.blue(`Resuming ${INTEGRATION_LABELS[p]}...`));
       const args = [`--only=${p}`];
+      if (p === 'sidecar') args.push('--resume-sidecar');
       if (rulesScope) args.push(`--rules-scope=${rulesScope}`);
       runIntegrationScript('install.mjs', args);
     }
@@ -3460,9 +3463,15 @@ const SUPERSEDED_SKILL_DIRS: Array<() => string> = [
   () => path.join(os.homedir(), '.gemini', 'skills'),
 ];
 
+function isSharedSidecarDirectory(dir: string): boolean {
+  try {
+    return fs.realpathSync(dir) === fs.realpathSync(path.join(os.homedir(), '.config', 'sidecar', 'skills'));
+  } catch { return false; }
+}
+
 function removeSupersededSkillDirs(): void {
   for (const dirFn of SUPERSEDED_SKILL_DIRS) {
-    removeAgenfkSkillsFromDir(dirFn());
+    if (!isSharedSidecarDirectory(dirFn())) removeAgenfkSkillsFromDir(dirFn());
   }
 }
 
@@ -3828,12 +3837,14 @@ rulesCommand
         const activeDir = scope === 'global' ? platform.globalDir() : platform.projectDir(projectRoot);
         const oppositeDir = scope === 'global' ? platform.projectDir(oppositeRoot) : platform.globalDir();
 
+        if (isSharedSidecarDirectory(activeDir)) continue;
         const paths = syncCommandsToDir(cmdSrcDir, activeDir, SKILL_TRANSFORM, platform.platformKey);
         if (paths.length > 0) {
           installed.push(`  ${chalk.green('✓')} ${platform.name} skills (${paths.length}) → ${activeDir}`);
         }
 
         // Clean up opposite scope (use direct scan so it works even when srcDir is missing)
+        if (isSharedSidecarDirectory(oppositeDir)) continue;
         removeCommandsFromDir(cmdSrcDir, oppositeDir, SKILL_TRANSFORM);
         removeAgenfkSkillsFromDir(oppositeDir);
       }
@@ -3924,6 +3935,7 @@ rulesCommand
       for (const platform of COMMAND_SKILL_PLATFORMS) {
         const targetDir = scope === 'global' ? platform.globalDir() : platform.projectDir(projectRoot);
         // Try source-based removal first (when srcDir exists), then sweep destDir directly
+        if (isSharedSidecarDirectory(targetDir)) continue;
         removeCommandsFromDir(cmdSrcDir, targetDir, SKILL_TRANSFORM);
         removeAgenfkSkillsFromDir(targetDir);
       }
@@ -4334,12 +4346,26 @@ program
   .option('--intent <text>', 'Description of what you intend to do')
   .option('--role <role>', 'Role label (planning|coding|review|testing|closing); defaults to the role of the step the card is on')
   .option('--item-id <id>', 'Specific item ID to check against')
+  .option('--target-file <path>', 'Also check the project owning this edit target')
   .option('--json', 'Output as JSON')
   .option('--session <id>', 'Harness session id to key the active-work note on (defaults to AGENFK_SESSION_ID, then CLAUDE_CODE_SESSION_ID, then AGENFK_PI_SESSION_ID)')
   .action(async (options) => {
     try {
       const { data: items } = await axios.get(`${API_URL}/items`);
-      const projectId = findProjectId(process.cwd());
+      const fileProject = options.targetFile ? findProjectId(path.dirname(path.resolve(options.targetFile))) : null;
+      const projectId = findProjectId(process.cwd()) ?? fileProject;
+      if (options.targetFile && !projectId) {
+        const message = 'Link this workspace to an AgEnFK project before editing.';
+        console.log(options.json ? JSON.stringify({ authorized: false, message }) : message);
+        process.exit(1);
+        return;
+      }
+      if (fileProject && projectId && fileProject !== projectId) {
+        const message = 'The target file belongs to a different AgEnFK project.';
+        console.log(options.json ? JSON.stringify({ authorized: false, crossProject: true, message }) : message);
+        process.exit(1);
+        return;
+      }
       const projectItems = projectId ? items.filter((i: any) => i.projectId === projectId) : items;
 
       // Cross-project diagnostic: if an explicit --item-id resolves ONLY to an
@@ -4495,7 +4521,7 @@ const reviewCmd = program
 
 reviewCmd
   .command('record <id>')
-  .description('Record an independent review of a card. The server reads the reviewer\'s identity from --transcript (a session log under ~/.claude/projects, ~/.pi/agent/sessions or ~/.codex/sessions), so the reviewer must not be the author. MCP: record_review.')
+  .description('Record an independent review of a card. The server reads the reviewer\'s identity from --transcript (a native Claude, pi, Sidecar or Codex session log), so the reviewer must not be the author. MCP: record_review.')
   .requiredOption('--transcript <path>', 'The REVIEWER\'s session log, e.g. a Claude Code sub-agent\'s <session>/subagents/agent-<id>.jsonl')
   .option('--range <from..to>', 'The commits the review covered. Leave it out (or pass auto) and the server uses where the card began, up to HEAD - uncommitted work included')
   .requiredOption('--findings <json>', 'JSON list of { "title", "state": "fixed"|"rejected", "severity"?: "HIGH"|"MEDIUM"|"LOW", "reason"? } ([] when nothing was found)')

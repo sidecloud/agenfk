@@ -192,3 +192,33 @@ export function createOutputCapture(opts: { fd: number | null; maxLogBytes?: num
     },
   };
 }
+
+// How much raw output a failure message repeats. A test suite prints its verdict
+// at the END, so this is a tail, not a head.
+export const FAILURE_TAIL_LINES = 25;
+// …and the tail is capped in BYTES too. A command that reports progress with a
+// bare \r (curl, wget, pip, docker pull, gh's spinner, test runners under the
+// FORCE_COLOR=1 this spawn sets) produces output that a \n-only splitter sees as
+// ONE line, so a line count alone was no bound at all: 500 KB of download
+// progress went straight into the message, which is the field an agent reads and
+// the one that is not byte-capped the way `output` is.
+const FAILURE_TAIL_BYTES = 4096;
+
+/** ANSI escape sequences, stripped so the repeated tail is readable text. */
+const ANSI_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
+
+/**
+ * Last N non-blank lines — what a failing verifier actually wanted to see.
+ *
+ * Splits on bare \r as well as \n: progress-reporting tools rewrite one line
+ * with \r and never emit \n, and to a \n-only splitter the entire run is a
+ * single "line", so the line cap would hand back everything. Byte-capped after
+ * that, because a line count is not a size bound.
+ */
+export const tailLines = (output: string, n: number): string => {
+  const lines = output.split(/\r\n|\r|\n/).filter((l) => l.trim() !== '');
+  const tail = lines.slice(-n).join('\n').replace(ANSI_RE, '');
+  return tail.length > FAILURE_TAIL_BYTES
+    ? `… (tail truncated) …\n${tail.slice(-FAILURE_TAIL_BYTES)}`
+    : tail;
+};

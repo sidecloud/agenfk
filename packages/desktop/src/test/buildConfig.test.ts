@@ -81,7 +81,7 @@ describe('targets — all three platforms are requirements, not extras', () => {
 });
 
 describe('extraResources — everything the app needs at runtime', () => {
-  const required = ['server', 'core', 'storage-sqlite', 'telemetry', 'ui'];
+  const required = ['server', 'core', 'storage-sqlite', 'telemetry', 'ui', 'sidecar'];
 
   for (const pkg of required) {
     it(`ships packages/${pkg}`, () => {

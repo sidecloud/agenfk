@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parse, stringify } from 'smol-toml';
+import { sharesClaudeSkills, syncSidecarMcp, syncSidecarSkills } from '../../../../scripts/sidecar-files.mjs';
 import { setupSidecarProfile } from '../../../../scripts/sidecar-setup.mjs';
 import { checkSidecarCapabilities, configureSidecarProfile, removeSidecarIntegration } from '../../../../scripts/sidecar-profile.mjs';
 import { uninstallSidecarProfiles } from '../../../../scripts/sidecar-lifecycle.mjs';
@@ -15,14 +16,14 @@ let oldHome: string | undefined;
 let oldXdg: string | undefined;
 let executable: string;
 
-async function fake({ host = true, dump = true, initial = true, fail = false } = {}) {
+async function fake({ session = false, host = true, dump = true, initial = true, fail = false, output = original } = {}) {
     await writeFile(executable, `#!${process.execPath}
 import { appendFileSync } from 'node:fs';
 appendFileSync(${JSON.stringify(join(directory, 'calls'))}, JSON.stringify(process.argv.slice(2)) + '\\n');
 const args = process.argv.slice(2);
 if (args.includes('--help')) {
- console.log(args[0] === 'profile' ? ${JSON.stringify(dump ? 'Commands:\\n  dump  Dump profile'.replaceAll('\\n', '\n') : 'Commands:')} : ${JSON.stringify(`Options:\n  --profile <PROFILE>\n${host ? '  --allow-host-hooks\n' : ''}${initial ? '  --initial-prompt <PROMPT>\n' : ''}Commands:\n  profile  Profile management`)});
-} else { ${fail ? 'process.stderr.write("dump failed"); process.exit(1);' : `process.stdout.write(${JSON.stringify(original)});`} }
+ console.log(args[0] === 'profile' ? ${JSON.stringify(dump ? 'Commands:\\n  dump  Dump profile'.replaceAll('\\n', '\n') : 'Commands:')} : ${JSON.stringify(`Options:\n${session ? '  --session-id <ID>\n' : ''}  --profile <PROFILE>\n${host ? '  --allow-host-hooks\n' : ''}${initial ? '  --initial-prompt <PROMPT>\n' : ''}Commands:\n  profile  Profile management`)});
+} else { ${fail ? 'process.stderr.write("dump failed"); process.exit(1);' : `process.stdout.write(${JSON.stringify(output)});`} }
 `, { mode: 0o700 });
 }
 
@@ -135,11 +136,76 @@ describe('Sidecar CLI compatibility and lifecycle', () => {
     it('retains metadata omitted by native dumps when selecting a managed source', async () => {
         const source = join(directory, 'managed-source.toml');
         await writeFile(source, configureSidecarProfile(original, options));
+        const dumped = parse(await readFile(source, 'utf8'));
+        delete dumped.agenfk_sidecar;
+        await fake({ output: stringify(dumped) });
         const destination = await setup('next.toml', { profile: source, itemId: 'next-card', context: 'next context' });
         const generated = parse(await readFile(destination, 'utf8'));
         expect(generated.hooks.PreToolUse).toHaveLength(2);
         expect(generated.instructions.inline).toBe('user instructions\n\nAgEnFK card: next-card\nnext context');
         expect(generated.agenfk_sidecar.commands[0][2]).toBe('next-card');
+    });
+
+    it('checks other host commands before writing and protects a named source', async () => {
+        const config = join(directory, 'config', 'sidecar');
+        await mkdir(config, { recursive: true });
+        const source = join(config, 'work.toml');
+        await writeFile(source, original);
+        await expect(setup(source, { profile: 'work' })).rejects.toThrow(/overwrite/);
+        const commands = [];
+        await expect(setup('out.toml', { profile: 'work', confirmHooks: async offered => {
+            commands.push(...offered);
+            return false;
+        } })).rejects.toThrow(/not authorized/);
+        expect(commands).toEqual(['["unrelated"]']);
+        await expect(readFile(join(directory, 'out.toml'))).rejects.toThrow();
+        expect(await readFile(source, 'utf8')).toBe(original);
+    });
+
+    it('preserves pre-existing and edited skills in a shared Claude and Sidecar directory', async () => {
+        const root = join(directory, '.config', 'sidecar', 'skills');
+        const skill = name => join(root, name, 'SKILL.md');
+        await mkdir(join(root, 'agenfk-custom'), { recursive: true });
+        await writeFile(skill('agenfk-custom'), 'my skill');
+        await mkdir(join(directory, '.claude'));
+        await symlink(root, join(directory, '.claude', 'skills'), 'junction');
+        expect(sharesClaudeSkills()).toBe(true);
+        await mkdir(join(directory, 'commands'));
+        for (const name of ['agenfk', 'agenfk-custom', 'agenfk-code', 'agenfk-release']) {
+            await writeFile(join(directory, 'commands', name + '.md'), '---\ndescription: Test\n---\ntext');
+        }
+        await syncSidecarSkills(directory, ['sidecar', 'claude']);
+        await expect(readFile(skill('agenfk-release'))).rejects.toThrow();
+        expect(await readFile(skill('agenfk-custom'), 'utf8')).toBe('my skill');
+        await writeFile(skill('agenfk-code'), 'local edits');
+        await syncSidecarSkills(directory, ['sidecar']);
+        await syncSidecarSkills(directory, ['sidecar'], true);
+        expect(await readFile(skill('agenfk'), 'utf8')).toContain('name: agenfk');
+        await syncSidecarSkills(directory, ['claude'], true);
+        await expect(readFile(skill('agenfk'))).rejects.toThrow();
+        expect(await readFile(skill('agenfk-code'), 'utf8')).toBe('local edits');
+        expect(await readFile(skill('agenfk-custom'), 'utf8')).toBe('my skill');
+    });
+
+    it('registers one opt-in MCP server and restores the exact previous bytes', async () => {
+        const config = join(directory, 'config', 'sidecar');
+        await mkdir(config, { recursive: true });
+        const mcp = join(config, 'mcp.toml');
+        const existing = '# keep\n[[servers]]\nname = "other"\n';
+        await writeFile(mcp, existing);
+        expect(await syncSidecarMcp(directory, 'resume')).toBe(false);
+        await syncSidecarMcp(directory, 'enable');
+        await syncSidecarMcp(directory, 'enable');
+        const enabled = await readFile(mcp, 'utf8');
+        expect(parse(enabled).servers.map(server => server.name)).toEqual(['other', 'agenfk']);
+        await syncSidecarMcp(directory, 'pause');
+        expect(await readFile(mcp, 'utf8')).toEqual(existing);
+        await syncSidecarMcp(directory, 'resume');
+        expect(await readFile(mcp, 'utf8')).toEqual(enabled);
+        await syncSidecarMcp(directory, 'remove');
+        expect(await readFile(mcp, 'utf8')).toEqual(existing);
+        await writeFile(mcp, existing.replace('other', 'agenfk'));
+        await expect(syncSidecarMcp(directory, 'enable')).rejects.toThrow(/unmanaged/);
     });
 
     it('fails closed on a corrupt registry and ignores missing registered files', async () => {
@@ -165,4 +231,41 @@ describe('Sidecar CLI compatibility and lifecycle', () => {
         expect(cleaned.hooks.Stop).toEqual([{ command: ['/other/node', '/other/hook', 'card'] }]);
         expect(removeSidecarIntegration(original)).toBe(original);
     });
+});
+
+it('discovers the optional public session ID flag from the selected binary', async () => {
+    expect(checkSidecarCapabilities({ executable }).supportsSessionId).toBe(false);
+    await fake({ session: true });
+    expect(checkSidecarCapabilities({ executable }).supportsSessionId).toBe(true);
+});
+
+it('uses an identical shared skill without claiming it or replacing an older private installation', async () => {
+    const commands = join(directory, 'commands');
+    const shared = join(directory, '.agents', 'skills');
+    const personal = join(directory, '.config', 'sidecar', 'skills');
+    await mkdir(commands);
+    const content = '---\nname: agenfk\ndescription: Test\n---\nbody';
+    await writeFile(join(commands, 'agenfk.md'), content);
+    await mkdir(join(shared, 'agenfk'), { recursive: true });
+    await writeFile(join(shared, 'agenfk', 'SKILL.md'), content);
+    await syncSidecarSkills(directory, ['sidecar']);
+    await expect(readFile(join(personal, 'agenfk', 'SKILL.md'))).rejects.toMatchObject({ code: 'ENOENT' });
+    await mkdir(join(personal, 'agenfk'), { recursive: true });
+    await writeFile(join(personal, 'agenfk', 'SKILL.md'), 'personal override');
+    await syncSidecarSkills(directory, ['sidecar']);
+    await syncSidecarSkills(directory, ['sidecar'], true);
+    expect(await readFile(join(personal, 'agenfk', 'SKILL.md'), 'utf8')).toBe('personal override');
+    expect(await readFile(join(shared, 'agenfk', 'SKILL.md'), 'utf8')).toBe(content);
+});
+
+it('installs reviewer lifecycle handlers only when the native profile supports them', () => {
+    const legacy = parse(configureSidecarProfile(original, options));
+    expect(legacy.hooks.SubagentStart).toBeUndefined();
+    const native = original.replace('[hooks]', '[hooks]\nSubagentStart = []\nSubagentStop = []');
+    const enabled = configureSidecarProfile(native, options);
+    const hooks = parse(enabled).hooks;
+    for (const event of ['SubagentStart', 'SubagentStop']) {
+        expect(hooks[event]).toMatchObject([{ agents: ['subagent'], command: [options.node, options.hook, options.itemId] }]);
+        expect(parse(removeSidecarIntegration(enabled)).hooks[event]).toEqual([]);
+    }
 });
