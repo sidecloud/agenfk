@@ -21,7 +21,7 @@ build used for the isolated smoke test was 0.1.105+13e3b33.
 | Workflow | PreToolUse checks the explicit card and workspace for write/edit, and runs the shared access policy | Check a nested project and a real worktree with a linked checkout |
 | Activity | PostToolUse records the native model and session, Stop leaves the run open, SessionEnd closes it | Exercise a real successful PR reminder and interrupted sessions |
 | Resume | Desktop detects `--session-id` and falls back to `BENCH_SESSION_ID` on older builds. Resume uses the saved ID without another prompt | Test restart and tmux attachment |
-| Usage and review | Read versioned Usage events and older numeric Decision pairs. Bind direct tool calls to the reviewer's own journal | Check attribution across a delegated review |
+| Usage and review | Read versioned Usage events and older numeric Decision pairs. Bind direct tool calls to the reviewer's own journal | Repeat the verified macOS delegation scenario on other platforms |
 | Isolation | Native Sidecar sandbox remains enabled. Host hooks and stdio MCP require separate trust decisions | Airlock has its own acceptance criteria and remains outside this PR |
 
 ## Work order and ownership
@@ -154,6 +154,17 @@ CI passed. The native PTY smoke test on both branches exercised fresh IDs,
 blocked and allowed writes, end of turn, shutdown while paused and exact
 resume without replaying the prompt.
 
+Sidecar [#390](https://github.com/sidecloud/sidecar/pull/390) added read-only
+delegation and resume from the same parent. The macOS suite passed 2,664
+tests with 10 ignored. The hosted build and Linux CI passed.
+
+A live check on Sidecar 0.1.108+bdf6b77 started a reviewer, resumed the
+author and asked the same reviewer to read the file again. Both reviewer
+runs had the same child ID. The review check accepted the child journal and
+rejected the author's identity and a stale tree. All eight provider requests
+were counted once across the two sessions. The API and provider agreed on
+8,360 input tokens (including 2,544 cached) and 405 output tokens.
+
 ## Shared skill discovery
 
 Sidecar [#386](https://github.com/sidecloud/sidecar/pull/386) added the
@@ -168,6 +179,10 @@ script's original Git paths. A worktree's first build must regenerate
 workspace artifacts even when it reuses downloaded dependencies.
 
 ## Live usage comparison
+
+Sidecar [#389](https://github.com/sidecloud/sidecar/pull/389) added versioned
+usage events. The macOS suite passed 2,658 tests with 10 ignored. Linux CI
+passed.
 
 Two isolated macOS sessions used the S4.3 executable and an OpenAI-compatible
 proxy serving `gpt-6.1-sol`. Each session made two calls, resumed with the
