@@ -14,7 +14,7 @@
     "dist:mac": "npm run build && npm run bundle:server && npm run bundle:airlock && electron-builder --mac --config electron-builder.config.cjs",
     "dist:win": "npm run build && npm run bundle:server && npm run bundle:airlock && electron-builder --win --config electron-builder.config.cjs",
     "dist:linux": "npm run build && npm run bundle:server && npm run bundle:airlock && electron-builder --linux --config electron-builder.config.cjs",
-    "bundle:server": "node scripts/bundle-server.mjs",
+    "bundle:server": "node scripts/bundle-server.mjs && node scripts/bundle-sidecar.mjs",
     "bundle:preload": "node scripts/bundle-preload.mjs",
     "bundle:airlock": "node scripts/bundle-airlock.mjs"
   },

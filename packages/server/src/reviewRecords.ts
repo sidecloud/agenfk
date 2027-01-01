@@ -8,11 +8,13 @@
  *   session and its own `agentId`; a separate session carries its own id.
  * - pi: the session header `{ type: 'session', id }`.
  * - Codex: the `session_meta` record's `payload.id`.
+ * - Sidecar: a request in the named journal, plus identity and policy for children.
  *
  * Only files under those harnesses' session folders are read - through
  * symlinks too - so a review record is never a way to read an arbitrary file.
  */
 import * as fs from 'fs';
+import { sidecarDecision, sidecarSessionId, sidecarSessions, type AgentRun } from '@agenfk/core';
 import * as os from 'os';
 import * as path from 'path';
 
@@ -61,8 +63,10 @@ const realOr = (p: string) => { try { return fs.realpathSync(p); } catch { retur
 export function transcriptRoot(file: string): { client: string; root: string; rel: string } | null {
   const real = realOr(path.resolve(file));
   if (!real) return null;
-  for (const r of ROOTS) {
-    const root = realOr(path.join(os.homedir(), r.rel));
+  const roots = ROOTS.map(r => ({ client: r.client, dir: path.join(os.homedir(), r.rel) }));
+  roots.push({ client: 'sidecar', dir: sidecarSessions(os.homedir(), process.env) });
+  for (const r of roots) {
+    const root = realOr(r.dir);
     if (!root) continue;
     const rel = path.relative(root, real);
     if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return { client: r.client, root, rel };
@@ -161,11 +165,56 @@ export function readTranscriptIdentity(file: string): TranscriptIdentity {
   let firstAt: string | null = null;
   let promptAt: string | null = null;
   const calls: Array<{ name: string; input: any }> = [];
+  const sidecarId = where.client === 'sidecar' ? sidecarSessionId(where.rel) : null;
+  const childLog = !!sidecarId && path.dirname(where.rel) === 'subagents';
+  let childReview = false;
+  if (where.client === 'sidecar' && !sidecarId) throw new Error('Invalid Sidecar transcript path');
   for (const raw of fs.readFileSync(real, 'utf8').split('\n')) {
     if (!raw.trim()) continue;
     let rec: any;
     try { rec = JSON.parse(raw); } catch { continue; }
     if (!rec || typeof rec !== 'object') continue;
+    if (sidecarId) {
+      // Decision requests contain prior messages. Only top-level ToolCall
+      // events represent what this session actually did.
+      const event = rec.event;
+      if (event?.SubAgentSessionStarted !== undefined) {
+        const child = event.SubAgentSessionStarted;
+        const parent = child?.identity?.parent;
+        const address = child?.identity?.address;
+        if (!childLog || agentId || sessionId || child?.session_id !== sidecarId ||
+            typeof address?.agent_id !== 'string' || !address.agent_id.trim() ||
+            typeof parent?.agent_id !== 'string' || !parent.agent_id.trim() ||
+            typeof parent?.session_id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(parent.session_id) ||
+            address.session_id !== parent.session_id ||
+            !fs.lstatSync(path.join(where.root, parent.session_id + '.jsonl'), { throwIfNoEntry: false })?.isFile() ||
+            parent.session_id === sidecarId || parent.agent_id === address.agent_id) {
+          throw new Error('Invalid Sidecar child session identity or parent link');
+        }
+        agentId = address.agent_id;
+      }
+      if (event?.SubAgentReviewPolicy !== undefined) {
+        if (!childLog || !agentId || sessionId || childReview || event.SubAgentReviewPolicy?.version !== 1) {
+          throw new Error('Invalid Sidecar child review policy');
+        }
+        childReview = true;
+      }
+      const decision = sidecarDecision(event, sidecarId);
+      if (event?.Decision && !decision) throw new Error('Sidecar decision does not match its session');
+      if (decision?.kind === 'request') sessionId = sidecarId;
+      if (typeof event?.ToolCall?.name === 'string') {
+        calls.push({ name: event.ToolCall.name, input: event.ToolCall.args });
+      }
+      const ts = typeof rec.at === 'string' ? Date.parse(rec.at) : NaN;
+      if (Number.isFinite(ts)) {
+        const at = new Date(ts).toISOString();
+        if (!firstAt || at < firstAt) firstAt = at;
+        if (!lastAt || at > lastAt) lastAt = at;
+        const text = event?.UserMessage?.text;
+        if (typeof text === 'string' && text.trim() && !INJECTED.test(text) && (!promptAt || at > promptAt)) promptAt = at;
+      }
+      continue;
+    }
     toolCalls(rec, calls);
     if (!sessionId) {
       if (typeof rec.sessionId === 'string') sessionId = rec.sessionId;
@@ -179,6 +228,7 @@ export function readTranscriptIdentity(file: string): TranscriptIdentity {
     const prompt = isPrompt(rec);
     if (prompt && ts && !Number.isNaN(Date.parse(ts)) && (!promptAt || Date.parse(ts) > Date.parse(promptAt))) promptAt = ts;
   }
+  if (childLog && (!agentId || !childReview)) throw new Error('Missing Sidecar child identity or read-only policy');
   if (!sessionId) throw new Error(`${file} names no session: it is not a transcript`);
   const layout = layoutError(where, sessionId, agentId);
   if (layout) throw new Error(`${file}: ${layout}`);
@@ -186,8 +236,31 @@ export function readTranscriptIdentity(file: string): TranscriptIdentity {
     .map(c => c.input?.file_path ?? c.input?.path ?? c.input?.notebook_path)
     .filter((f): f is string => typeof f === 'string'))];
   const commandOf = (c: { input: any }) => (Array.isArray(c.input?.command) ? c.input.command.join(' ') : c.input?.command);
-  const advancedCards = calls.some(c => SHELL_TOOLS.has(c.name) && typeof commandOf(c) === 'string' && ADVANCES.test(commandOf(c)));
+  const advancedCards = calls.some(c => {
+    // Only Sidecar's top-level ToolCall events are guaranteed to be direct
+    // calls here. Other formats may also contain quoted tools from history.
+    if (sidecarId) {
+      switch (c.name) {
+        case 'mcp__agenfk__validate_progress': return c.input?.plan !== true;
+        case 'mcp__agenfk__update_item': return typeof c.input?.status === 'string';
+        case 'mcp__agenfk__review_changes':
+        case 'mcp__agenfk__test_changes': return true;
+      }
+    }
+    return SHELL_TOOLS.has(c.name) && typeof commandOf(c) === 'string' && ADVANCES.test(commandOf(c));
+  });
   return { client: where.client, sessionId, agentId, transcript: real, lastAt, startedAt: promptAt ?? firstAt, mtime: st.mtime.toISOString(), edits, advancedCards };
+}
+
+// The same reviewer can resume. A previous successful turn cannot vouch
+// for a later interrupted turn, even if the child journal still exists.
+export function completedSidecarReview(
+  lastAt: string | null,
+  latest?: Pick<AgentRun, 'actor' | 'harness' | 'status' | 'endedAt'>,
+): boolean {
+  return latest?.harness === 'sidecar' && latest.actor === 'reviewer' &&
+    latest.status === 'done' && !!latest.endedAt && !!lastAt &&
+    Date.parse(latest.endedAt) >= Date.parse(lastAt);
 }
 
 /** Findings as recorded: each fixed, or rejected with a reason. Throws on anything else. */
@@ -220,6 +293,9 @@ const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
  * author left no identity and a self-review passed with a warning.
  */
 export function actorFromEnv(env: NodeJS.ProcessEnv = process.env): { client: string; sessionId: string } | undefined {
+  if (env.AGENFK_HARNESS === 'sidecar' && env.AGENFK_SESSION_ID && SESSION_ID.test(env.AGENFK_SESSION_ID)) {
+    return { client: 'sidecar', sessionId: env.AGENFK_SESSION_ID };
+  }
   const claude = env.CLAUDE_CODE_SESSION_ID;
   if (typeof claude === 'string' && SESSION_ID.test(claude)) return { client: 'claude-code', sessionId: claude };
   const codex = env.CODEX_THREAD_ID;

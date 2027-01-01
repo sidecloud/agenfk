@@ -19,6 +19,8 @@ import {
   isAgenfkCliWrapper,
   SYSTEM_DIR_DATA_ENTRY,
 } from './uninstall-helpers.mjs';
+import { sharesClaudeSkills, syncSidecarSkills, syncSidecarMcp } from './sidecar-files.mjs';
+import { uninstallSidecarProfiles } from './sidecar-lifecycle.mjs';
 import { runTool } from './client-cli.mjs';
 
 const RED = '\x1b[31m';
@@ -317,6 +319,7 @@ async function run() {
             codex: path.join(os.homedir(), '.codex', 'skills'),
             gemini: path.join(os.homedir(), '.gemini', 'skills'),
         };
+        if (sharesClaudeSkills()) delete platformSkillsDirs.claude;
         const skillsDirs = onlyPlatform
             ? (platformSkillsDirs[onlyPlatform.toLowerCase()] ? [platformSkillsDirs[onlyPlatform.toLowerCase()]] : [])
             : [
@@ -337,6 +340,14 @@ async function run() {
         }
         return removed;
     });
+
+    const owners = [];
+    if (shouldRun('claude') && sharesClaudeSkills()) owners.push('claude');
+    if (shouldRun('sidecar')) owners.push('sidecar');
+    const pausing = onlyPlatform === 'sidecar' && process.argv.includes('--pause-sidecar');
+    await step('Sidecar skills', owners.length > 0, () => syncSidecarSkills(rootDir, owners, true));
+    await step('Sidecar MCP', shouldRun('sidecar'), () => syncSidecarMcp(rootDir, pausing ? 'pause' : 'remove'));
+    await step('Sidecar managed profiles', shouldRun('sidecar') && !pausing, uninstallSidecarProfiles);
 
     // 4. CLI symlink + all hook scripts in ~/.local/bin (#88 Bug 2: was gatekeeper-only)
     await step('~/.local/bin scripts (agenfk CLI + hooks)', !onlyPlatform, async () => {

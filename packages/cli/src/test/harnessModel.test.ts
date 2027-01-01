@@ -22,7 +22,7 @@ let home: string;
 // inside a harness: under Claude Code CLAUDE_CODE_SESSION_ID is set, under pi
 // PI_SESSION_FILE points at a live log. Left in place they would answer for
 // every heuristic test below. Cleared per test and restored after.
-const HARNESS_VARS = ['CLAUDE_CODE_SESSION_ID', 'PI_SESSION_FILE'] as const;
+const HARNESS_VARS = ['CLAUDE_CODE_SESSION_ID', 'PI_SESSION_FILE', 'AGENFK_HARNESS', 'AGENFK_SESSION_ID', 'AGENFK_MODEL'] as const;
 let savedEnv: Record<string, string | undefined> = {};
 beforeEach(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'agenfk-hm-'));
@@ -47,6 +47,28 @@ function piSession(cwd: string, changes: Array<{ provider: string; modelId: stri
   if (opts.mtime) fs.utimesSync(file, opts.mtime, opts.mtime);
   return file;
 }
+
+describe('Sidecar model attribution', () => {
+  it('reads the most recent request for the named session, including a read-only child', () => {
+    const env = { AGENFK_HARNESS: 'sidecar', AGENFK_SESSION_ID: 'reviewer', XDG_DATA_HOME: path.join(home, 'data') };
+    const dir = path.join(process.platform === 'darwin' ? path.join(home, 'Library', 'Application Support') : env.XDG_DATA_HOME,
+      'sidecar', 'sessions', 'subagents');
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 'reviewer.jsonl');
+    const request = (id: string, model: string) => JSON.stringify({ event: { Decision: { record: {
+      version: '1', record: { kind: 'request', request_id: id, model },
+    } } } }) + '\n';
+    fs.writeFileSync(file, request('reviewer:1', 'original')
+      + request('reviewer:de305d54-75b4-431b-adb2-eb6b9e546014', 'current') + '{"partial":');
+    expect(detectHarnessModel({ home, env })).toEqual({ harness: 'sidecar', model: 'current', source: file });
+    fs.writeFileSync(file, request('author:2', 'unrelated'));
+    expect(detectHarnessModel({ home, env })).toBeNull();
+    expect(detectHarnessModel({ home, env: { ...env, AGENFK_MODEL: 'native-hook' } })?.model).toBe('native-hook');
+    fs.writeFileSync(file, request('reviewer:1', 'old'));
+    fs.utimesSync(file, 1, 1);
+    expect(detectHarnessModel({ home, env })).toBeNull();
+  });
+});
 
 function piSettings(defaultModel: string) {
   const dir = path.join(home, '.pi', 'agent');

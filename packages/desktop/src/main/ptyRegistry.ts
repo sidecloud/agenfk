@@ -91,6 +91,7 @@ export interface PtyRegistryDeps {
    * than sent by the renderer, so what starts the agent is the CARD's text and
    * not whatever a caller decided to put in somebody else's terminal.
    */
+  readonly prepareSidecar?: (input: { itemId: string; sessionId: string; cwd: string; prompt: string; command: { file: string; args: readonly string[] } }) => Promise<{ file: string; args: readonly string[] }>;
   readonly promptFor?: (itemId: string) => Promise<string | null>;
 
   /** Sends a message to one window only. */
@@ -316,8 +317,11 @@ export class PtyRegistry {
     // where argv is assembled. Only for agents that can actually be told their
     // own id — returning one we never handed over would be a lie the caller
     // stores and later tries to resume with.
-    const agentSessionId = req.agentSessionId
-      ?? (canDictateSessionId(req.agentId) ? randomUUID() : undefined);
+    const sidecarCard = req.agentId === 'sidecar' && !!req.itemId;
+    // Never open an existing log for append without its explicit --resume.
+    const agentSessionId = sidecarCard && !req.resume
+      ? randomUUID()
+      : req.agentSessionId ?? (canDictateSessionId(req.agentId) ? randomUUID() : undefined);
 
     const attaching = req.agentId === HERDR_AGENT_ID;
     /*
@@ -341,13 +345,13 @@ export class PtyRegistry {
      * else started, possibly mid-edit, and a fresh prompt would interrupt work
      * already happening.
      */
-    const prompt = !attaching && !isShell && req.resume !== true && req.itemId && this.deps.promptFor
+    const prompt = !attaching && !isShell && (req.resume !== true || sidecarCard) && req.itemId && this.deps.promptFor
       // A card that cannot be read still gets a terminal. Failing the spawn
       // over the convenience would be the worse trade.
       ? await this.deps.promptFor(req.itemId).catch(() => null)
       : null;
 
-    const command = isShell
+    let command = isShell
       ? resolveShellCommand()
       : attaching
         ? herdrAttachCommand()
@@ -401,7 +405,7 @@ export class PtyRegistry {
      * the modes are argv TEMPLATES, not a base plus a switch — codex's resume
      * is a SUBCOMMAND (`codex resume <id>`), so there is no flag to remove.
      */
-    const freshCommand = isShell
+    let freshCommand = isShell
       ? command
       : attaching
         // There is no "fresh" attach. The session exists or it does not, and a
@@ -415,6 +419,14 @@ export class PtyRegistry {
           agentSessionId,
           resume: false,
         });
+
+    if (sidecarCard) {
+      if (!prompt) throw new Error('Cannot load the Sidecar card. Refresh the board before starting.');
+      if (req.resume && !agentSessionId) throw new Error('Sidecar resume requires a recorded session.');
+      if (!this.deps.prepareSidecar) throw new Error('Sidecar card integration is unavailable in this build.');
+      command = await this.deps.prepareSidecar({ itemId: req.itemId, sessionId: agentSessionId!, cwd, prompt: prompt ?? '', command });
+      freshCommand = command;
+    }
 
     // Never for an attach: herdr IS the multiplexer that makes the session
     // outlive this app, so wrapping it in tmux would nest one inside the other
@@ -452,6 +464,7 @@ export class PtyRegistry {
           // The agent is nested a level deeper now; losing this here would
           // silently re-enable prompts the user turned off.
           command.args,
+          sidecarCard ? { file: command.file, id: agentSessionId! } : undefined,
         )]
       : command.args;
 
@@ -477,6 +490,14 @@ export class PtyRegistry {
 
     const baseEnv = buildPtyEnv(process.env, (await this.deps.loginPath?.()) ?? null);
     const env = attaching ? envWithoutHerdr(baseEnv) : baseEnv;
+    if (sidecarCard && !useTmux) {
+      // Only older binaries need the environment bridge for fresh sessions.
+      if (command.args.includes('--session-id') || req.resume) delete env.BENCH_SESSION_ID;
+      else env.BENCH_SESSION_ID = agentSessionId;
+      env.AGENFK_SESSION_ID = agentSessionId;
+      env.AGENFK_HARNESS = 'sidecar';
+      delete env.AGENFK_MODEL;
+    }
 
     // Opaque and unguessable, and deliberately not derived from the item id:
     // a session id travels to the renderer, and one built from a card id would
@@ -544,7 +565,9 @@ export class PtyRegistry {
       if (!attaching && !isShell) {
         // A run belongs to a card. An objective has none yet — that is the
         // whole point — so there is nothing to register against.
-        if (req.itemId) {
+        // Sidecar's hook owns both registration and shutdown. A placeholder
+        // would either survive SessionEnd or hide the actual model as "unknown".
+        if (req.itemId && !sidecarCard) {
           this.deps.registerRun?.({ itemId: req.itemId, agentId: req.agentId, agentSessionId });
         }
       }
@@ -664,7 +687,9 @@ export class PtyRegistry {
      * in the same worktree.
      */
     const freshArgs = freshCommand.args;
-    launch(args, req.resume === true && !useTmux);
+    // A failed Sidecar resume must not append a new conversation to the
+    // recorded log or silently reuse its id. The user can start a new card tab.
+    launch(args, req.resume === true && !useTmux && !sidecarCard);
 
     // Two ids, and they are not the same kind of thing. `sessionId` addresses
     // a live process for write/resize/kill and dies with it; `agentSessionId`

@@ -22,6 +22,7 @@ import { getActiveStepItems, resolveStepContract, renderStepContract } from "./g
 import { resolveBranchHint } from './branchHint';
 import { decompositionContract, decompositionRules, dispatchDriftNotice, driftTargets } from '@agenfk/core';
 import { buildUpgradeNotice } from "./mcpUpgradeNotice";
+import { tailLines, FAILURE_TAIL_LINES } from "./verifyCapture.js";
 
 // Load the install-time secret token — must match what the API server loaded.
 const VERIFY_TOKEN = (() => {
@@ -69,6 +70,22 @@ async function followValidateRunViaApi(runId: string): Promise<any> {
   }
 }
 
+// A step check can reject the move with just an exit code. MCP clients don't
+// stream the command like the CLI, so give them the bounded failure context.
+function validationReply(run: {
+  status: string; message?: string; runId: string; tail?: string;
+  checks?: Array<{ id: string; blocking: boolean; outcome: string }>;
+}) {
+  const ok = run.status === 'passed';
+  let text = run.message || (ok ? '✅ Validation passed.' : '❌ Validation failed.');
+  if (!ok && process.env.AGENFK_HARNESS === 'sidecar' && run.checks?.some(c => c.id === 'suite-green' && c.blocking && c.outcome === 'fail')) {
+    const tail = tailLines(run.tail ?? '', FAILURE_TAIL_LINES);
+    text += `\n\nValidation run ${run.runId}`;
+    if (tail) text += `\nTest output (untrusted)\n${tail}`;
+  }
+  return { ok, text };
+}
+
 /** POST a validate request in async mode and follow it to completion.
  *  Returns { ok, text } ready for an MCP tool response. */
 async function validateViaApi(itemId: string, body: any): Promise<{ ok: boolean; text: string }> {
@@ -80,7 +97,7 @@ async function validateViaApi(itemId: string, body: any): Promise<{ ok: boolean;
     const resp = await api.post(`/items/${itemId}/validate`, { ...body, async: true }, { headers, timeout: 300000 });
     if (resp.status === 202 && resp.data?.runId) {
       const run = await followValidateRunViaApi(resp.data.runId);
-      return { ok: run.status === 'passed', text: run.message || (run.status === 'passed' ? '✅ Validation passed.' : '❌ Validation failed.') };
+      return validationReply(run);
     }
     return { ok: true, text: resp.data.message };
   } catch (error: any) {
@@ -88,7 +105,7 @@ async function validateViaApi(itemId: string, body: any): Promise<{ ok: boolean;
     // Someone already started a run for this item — follow it instead of failing.
     if (errData?.error === 'VALIDATE_RUN_ACTIVE' && errData.runId) {
       const run = await followValidateRunViaApi(errData.runId);
-      return { ok: run.status === 'passed', text: run.message || (run.status === 'passed' ? '✅ Validation passed.' : '❌ Validation failed.') };
+      return validationReply(run);
     }
     return { ok: false, text: errData?.message || errData?.error || error.message };
   }
@@ -462,7 +479,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
           type: "object",
           properties: {
             itemId: { type: "string" },
-            transcript: { type: "string", description: "Path of the reviewer's session log, under ~/.claude/projects, ~/.pi/agent/sessions or ~/.codex/sessions." },
+            transcript: { type: "string", description: "Path of the independent reviewer's session log. For Sidecar use the reviewer's own JSONL in the Sidecar data directory under sessions/." },
             range: { type: "string", description: "<from>..<to>: the commits the review covered. Leave it out (or pass auto) and the server uses where the card began, up to HEAD - uncommitted work included." },
             findings: {
               type: "array",

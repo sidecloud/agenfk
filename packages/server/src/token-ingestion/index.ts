@@ -13,6 +13,7 @@ export type {
 } from './watcher';
 export { parseClaudeCodeJsonl } from './parsers/claude-code';
 export { parseCodexJsonl } from './parsers/codex';
+export { parseSidecarJsonl } from './parsers/sidecar';
 export { parsePiJsonl } from './parsers/pi';
 export { parseAgyJsonl, resolveAgyCwd } from './parsers/agy';
 export { createUsageIngestion, defaultIngestionSources } from './service';

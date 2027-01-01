@@ -42,12 +42,13 @@ function memStorage() {
 }
 
 describe('defaultIngestionSources', () => {
-  it('reads Claude Code, Codex, pi and agy (CLI + IDE) session folders under the home directory', () => {
+  it('reads Claude Code, Codex, pi, Sidecar and agy (CLI + IDE) session folders under the home directory', () => {
     const roots = defaultIngestionSources('/home/u', {}).map((s) => [s.client, s.rootDir]);
     expect(roots).toEqual([
       ['claude-code', path.join('/home/u', '.claude', 'projects')],
       ['codex', path.join('/home/u', '.codex', 'sessions')],
       ['pi', path.join('/home/u', '.pi', 'agent', 'sessions')],
+      ['sidecar', path.join('/home/u', ...(process.platform === 'darwin' ? ['Library', 'Application Support'] : ['.local', 'share']), 'sidecar', 'sessions')],
       ['agy', path.join('/home/u', '.gemini', 'antigravity-cli', 'brain')],
       ['agy', path.join('/home/u', '.gemini', 'antigravity', 'brain')],
     ]);
@@ -92,6 +93,32 @@ describe('createUsageIngestion', () => {
     client: 'claude-code', rootDir: dir, matches: (r: string) => r.endsWith('.jsonl'),
     parser: defaultIngestionSources('/x', {}).find((s) => s.client === 'claude-code')!.parser,
   }];
+
+  it('attributes a Sidecar reviewer cache hit once, separately from its parent', async () => {
+    const source = defaultIngestionSources('/x', {}).find(s => s.client === 'sidecar')!;
+    const storage = memStorage();
+    storage.sessionCardAt = async (client: string, id: string) =>
+      client === 'sidecar' && id === 'reviewer' ? { projectId: 'project', itemId: 'card' } : null;
+    const svc = createUsageIngestion({ storage, sources: [{ ...source, rootDir: dir }], now: () => EPOCH });
+    const journal = (id: string) => [
+      { kind: 'request', model: 'test-model' },
+      { kind: 'response', prompt_tokens: 1672, completion_tokens: 5,
+        cache_read_tokens: 1669, cache_write_tokens: 0, reasoning_tokens: 0 },
+    ].map(record => JSON.stringify({
+      at: '2026-11-19T10:00:00Z',
+      event: { Decision: { record: { version: '1', record: { ...record, request_id: id + ':1' } } } },
+    }) + '\n').join('');
+    fs.mkdirSync(path.join(dir, 'subagents'));
+    fs.writeFileSync(path.join(dir, 'author.jsonl'), journal('author'));
+    fs.writeFileSync(path.join(dir, 'subagents', 'reviewer.jsonl'), journal('reviewer'));
+    const sessions = [{ client: 'sidecar', sessionId: 'reviewer' }];
+    await svc.flush(sessions);
+    await svc.flush(sessions);
+    expect(storage.inserted).toMatchObject([{
+      client: 'sidecar', sessionId: 'reviewer', projectId: 'project', itemId: 'card',
+      input: 3, cacheRead: 1669, cacheWrite: 0, output: 5, total: 1677,
+    }]);
+  });
 
   it('flush ingests only the files of the sessions asked for (including their subagent logs)', async () => {
     fs.mkdirSync(path.join(dir, '-repo', 'sess-a', 'subagents'), { recursive: true });

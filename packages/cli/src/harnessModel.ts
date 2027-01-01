@@ -12,13 +12,14 @@
  *
  * So the rule is: the LAST model selection is the one that was in force.
  *
- * Detection is best-effort by design. It covers the two harnesses whose logs are
- * on disk in a known shape; anything else returns null and the caller keeps the
+ * Detection is best-effort by design. It covers harnesses whose logs are
+ * on disk in a known shape. Anything else returns null and the caller keeps the
  * declared value, so an unknown harness is never blocked from opening a PR.
  */
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { sidecarDecision, sidecarSessions, sidecarUsage } from '@agenfk/core';
 
 export interface DetectedModel {
   /** The model id as the harness records it, e.g. `deepseek/deepseek-v4.1-flash`. */
@@ -316,9 +317,45 @@ type EnvVerdict = DetectedModel | null | undefined;
  *     written recently the identity is ambiguous → null.
  */
 function fromEnvironment(home: string, env: NodeJS.ProcessEnv, now: number): EnvVerdict {
+  if (env.AGENFK_HARNESS === 'sidecar') {
+    const model = env.AGENFK_MODEL?.trim();
+    return model ? bounded({ model, harness: 'sidecar', source: 'env:AGENFK_MODEL' })
+      : fromSidecarSession(home, env, now);
+  }
   const pi = fromPiEnvironment(home, env, now);
   if (pi !== undefined) return pi;
   return fromClaudeEnvironment(home, env, now);
+}
+
+// Desktop knows the exact Sidecar session before it knows the model. Never
+// guess from another session in the same checkout. A child has its own ID.
+function fromSidecarSession(home: string, env: NodeJS.ProcessEnv, now: number): DetectedModel | null {
+  const id = env.AGENFK_SESSION_ID;
+  if (!id || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) return null;
+  const root = sidecarSessions(home, env);
+  const files = [root, path.join(root, 'subagents')].map(dir => path.join(dir, id + '.jsonl')).filter(isFile);
+  if (files.length !== 1) return null;
+  const file = files[0];
+  const stat = fs.lstatSync(file);
+  if (!stat.isFile() || now - stat.mtimeMs > MAX_SESSION_AGE_MS) return null;
+  // Decision requests carry the conversation history. Bound memory on long
+  // sessions and decline attribution if the latest request cannot be read.
+  const buf = Buffer.alloc(Math.min(stat.size, 4 * 1024 * 1024));
+  const fd = fs.openSync(file, 'r');
+  try {
+    const n = fs.readSync(fd, buf, 0, buf.length, stat.size - buf.length);
+    for (const line of buf.toString('utf8', 0, n).split('\n').reverse()) {
+      let event;
+      try { event = JSON.parse(line)?.event; } catch { continue; }
+      const usage = sidecarUsage(event, id);
+      const req = sidecarDecision(event, id);
+      if (!usage && req?.kind !== 'request') continue;
+      const model = usage ? usage.model ?? usage.requested_model : req.model;
+      if (typeof model !== 'string' || !model.trim()) return null;
+      return bounded({ model: model.trim(), harness: 'sidecar', source: file });
+    }
+  } finally { fs.closeSync(fd); }
+  return null;
 }
 
 function fromPiEnvironment(home: string, env: NodeJS.ProcessEnv, now: number): EnvVerdict {
@@ -549,6 +586,13 @@ export function resolveFromOptions(
  * Null when neither names a session.
  */
 export function harnessActor(env: NodeJS.ProcessEnv = process.env, home: string = os.homedir()): { client: string; sessionId: string } | null {
+  // The native Sidecar adapter supplies both fields from the hook envelope.
+  // Prefer this explicit identity over inherited variables from a parent harness.
+  const sidecarSession = env.AGENFK_SESSION_ID;
+  if (env.AGENFK_HARNESS === 'sidecar' && typeof sidecarSession === 'string'
+      && /^[A-Za-z0-9_-]{1,128}$/.test(sidecarSession)) {
+    return { client: 'sidecar', sessionId: sidecarSession };
+  }
   const file = env.PI_SESSION_FILE;
   const piRoot = path.join(home, '.pi', 'agent', 'sessions') + path.sep;
   if (typeof file === 'string' && file.endsWith('.jsonl') && file.startsWith(piRoot) && isFile(file)) {

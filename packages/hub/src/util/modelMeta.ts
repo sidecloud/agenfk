@@ -90,7 +90,7 @@ export function normaliseModelId(model: string): string {
 const HARNESS_NAMES = new Set([
   'claude-code', 'claude-code-cli', 'codex-cli', 'opencode', 'cursor',
   'windsurf', 'aider', 'pi', 'openclaw', 'gemini-cli', 'copilot-cli',
-  'agy', 'antigravity',
+  'agy', 'antigravity', 'sidecar',
 ]);
 
 export function isHarnessName(model: string): boolean {

@@ -1,4 +1,5 @@
 export * from "./types.js";
+export * from "./sidecarSession.js";
 export * from "./interfaces.js";
 export * from "./utils.js";
 export * from "./defaultFlow.js";

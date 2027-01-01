@@ -251,3 +251,14 @@ describe('a card prompt inside the tmux line', () => {
     expect(line).toContain(nested('port the admin API'));
   });
 });
+
+it('isolates Sidecar session IDs from the tmux server environment', () => {
+  const shell = (args: string[]) => buildTmuxShellCommand('agenfk-abc123', 'sidecar', args, { file: '/bin/sidecar', id: 'fresh' });
+  expect(shell([])).toContain('BENCH_SESSION_ID=fresh');
+  for (const flag of ['--session-id', '--resume']) {
+    const line = shell([flag, 'fresh']);
+    expect(line).not.toContain('BENCH_SESSION_ID=fresh');
+    expect(line).toContain('AGENFK_SESSION_ID=fresh');
+    expect(line).toContain(flag);
+  }
+});

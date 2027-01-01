@@ -6,7 +6,7 @@ import { SQLiteStorageProvider, checkSnapshotFile } from "@agenfk/storage-sqlite
 import { commitStagedForCard, resolveCommitRoot } from './closeCommit';
 import { mayPropagate, readCleanTreeSha, readHead, readTreeStatus } from './propagation';
 import { insideRoot, isTestPath, parseJunitXml, parseVitestJson, surfaceOf } from './stepRecords';
-import { parseActor, parseFindings, readTranscriptIdentity } from './reviewRecords';
+import { completedSidecarReview, parseActor, parseFindings, readTranscriptIdentity } from './reviewRecords';
 import * as passkeys from './passkeys';
 import { argvHash, awaitsPersonApproval, judgeCommandChecks, type CommandApproval } from './commandChecks';
 import { suggestTestReport, withTestFiles, quoteArg } from './testReportHint';
@@ -31,7 +31,7 @@ import { startRunTailer } from "./agent-runs/tailer.js";
 import { createWorktree, removeWorktree } from "./worktrees.js";
 import { applySetupResult, SETUP_TIMEOUT_MS, type SetupDecision, type SetupRun } from "./worktreeSetup.js";
 import { readGitHubAccount, signOutGitHub } from "./githubAccount.js";
-import { createOutputCapture, formatBytes, type CapturedOutput } from "./verifyCapture.js";
+import { createOutputCapture, formatBytes, tailLines, FAILURE_TAIL_LINES, type CapturedOutput } from "./verifyCapture.js";
 import { reconcileUpgradeDirective, replayPendingUpgradeOutcome } from "./hub/upgradeSync.js";
 import { reconcileRepointDirective } from "./hub/repointSync.js";
 import type { HubConfig } from "./hub/types.js";
@@ -355,16 +355,6 @@ const airlockProjectRepo = (projectId: string): Promise<string | null> => airloc
 const MAX_LOGS_PER_ITEM = 3;
 const PREVIEW_HEAD_BYTES = 1024;
 const PREVIEW_TAIL_BYTES = 1024;
-// How much raw output a failure message repeats. A test suite prints its verdict
-// at the END, so this is a tail, not a head.
-const FAILURE_TAIL_LINES = 25;
-// …and the tail is capped in BYTES too. A command that reports progress with a
-// bare \r (curl, wget, pip, docker pull, gh's spinner, test runners under the
-// FORCE_COLOR=1 this spawn sets) produces output that a \n-only splitter sees as
-// ONE line, so a line count alone was no bound at all: 500 KB of download
-// progress went straight into the message, which is the field an agent reads and
-// the one that is not byte-capped the way `output` is.
-const FAILURE_TAIL_BYTES = 4096;
 // After a cap-kill, how long to wait for stdio to drain before answering anyway.
 const KILL_GRACE_MS = 5000;
 
@@ -588,25 +578,6 @@ const buildOutputPreview = (captured: CapturedOutput, logPath: string | null, va
     body = `${head}\n... (${omitted} bytes truncated of ${formatBytes(captured.totalBytes)} total) ...\n${tail}`;
   }
   return `${body}\n[${describeLog(captured, logPath, vanished)}]`;
-};
-
-/** ANSI escape sequences, stripped so the repeated tail is readable text. */
-const ANSI_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
-
-/**
- * Last N non-blank lines — what a failing verifier actually wanted to see.
- *
- * Splits on bare \r as well as \n: progress-reporting tools rewrite one line
- * with \r and never emit \n, and to a \n-only splitter the entire run is a
- * single "line", so the line cap would hand back everything. Byte-capped after
- * that, because a line count is not a size bound.
- */
-const tailLines = (output: string, n: number): string => {
-  const lines = output.split(/\r\n|\r|\n/).filter((l) => l.trim() !== '');
-  const tail = lines.slice(-n).join('\n').replace(ANSI_RE, '');
-  return tail.length > FAILURE_TAIL_BYTES
-    ? `… (tail truncated) …\n${tail.slice(-FAILURE_TAIL_BYTES)}`
-    : tail;
 };
 
 /**
@@ -4530,6 +4501,12 @@ app.post("/items/:id/review-records", asyncHandler(async (req: any, res: any) =>
   } catch (e: any) {
     return res.status(400).json({ error: e?.message ?? String(e) });
   }
+  if (reviewer.client === 'sidecar' && reviewer.agentId) {
+    const [latest] = await storage.listAgentRuns({ itemId: item.id, sessionId: reviewer.sessionId, limit: 1 });
+    if (!completedSidecarReview(reviewer.lastAt, latest)) {
+      return res.status(400).json({ error: 'The latest Sidecar child review must complete successfully on this card. Check SubagentStart and SubagentStop in the card profile.' });
+    }
+  }
   const project: any = await storage.getProject(item.projectId);
   const root = resolveCommitRoot(await withEffectiveWorktree(item), project?.projectRoot).root;
   // CGLAB-457: left out (or `auto`), the range is the one the review-record check asks for.
@@ -6428,8 +6405,7 @@ app.post("/active-work", asyncHandler(async (req: any, res: any) => {
  * GH-389: the session-to-card journal token attribution reads. A session is on
  * a card from the moment the gatekeeper authorizes it there (this route, sent
  * by the CLI with the harness's own transcript session id) or it verifies the
- * card (handleValidate below). Only clients whose session logs are ingested
- * mean anything here; the id is a plain identifier, never a path.
+ * card (handleValidate below). Accept the shared client catalog here.
  */
 const SESSION_CARD_CLIENTS = new Set<string>(TOKEN_CLIENTS);
 const SESSION_CARD_ID = /^[A-Za-z0-9_.:-]{1,128}$/;

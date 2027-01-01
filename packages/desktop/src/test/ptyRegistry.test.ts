@@ -120,6 +120,30 @@ afterEach(() => {
 });
 
 describe('opening a session', () => {
+  it('passes the Sidecar card identity to the PTY and resumes without a second prompt or placeholder', async () => {
+    const registerRun = vi.fn();
+    const prepareSidecar = vi.fn(async ({ command }) => command);
+    const sessions = new PtyRegistry({
+      spawn: spawner as never, resolveCwd: async () => ({ cwd: '/tmp/card', branchName: 'feat/card' }),
+      promptFor: async () => 'Work on the card', prepareSidecar, registerRun,
+      emit: vi.fn(), killTree: noopKillTree,
+    });
+    const request = { itemId: 'card', agentId: 'sidecar', windowId: 1, cols: 80, rows: 24 };
+    const { agentSessionId } = await sessions.spawn(request);
+    expect(agentSessionId).toMatch(/^[a-f0-9-]{36}$/);
+    expect(spawner.mock.calls[0][2]).toMatchObject({ env: {
+      BENCH_SESSION_ID: agentSessionId, AGENFK_SESSION_ID: agentSessionId, AGENFK_HARNESS: 'sidecar',
+    } });
+    expect(spawned[0].args).toEqual(['--initial-prompt', 'Work on the card']);
+    spawned[0].pty.emitExit!(0);
+    await sessions.spawn({ ...request, resume: true, agentSessionId });
+    expect(spawned[1].args).toEqual(['--resume', agentSessionId]);
+    expect(prepareSidecar).toHaveBeenLastCalledWith(expect.objectContaining({ prompt: 'Work on the card' }));
+    expect(registerRun).not.toHaveBeenCalled();
+    spawned[1].pty.emitExit!(1);
+    expect(spawned).toHaveLength(2);
+  });
+
   it('spawns in the worktree the resolver returned, not anywhere else', async () => {
     await open(registry, 1);
     expect(spawned[0].cwd).toBe('/tmp/wt/i1');
